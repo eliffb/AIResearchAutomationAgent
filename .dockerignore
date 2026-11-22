@@ -4,11 +4,25 @@ __pycache__
 *.pyo
 *.pyd
 .env
+.env.*
 .git
 .gitignore
+.github
 node_modules
 dist
 build
 .idea
 .vscode
 .claude
+.pytest_cache
+.ruff_cache
+.coverage
+coverage.xml
+test-results.xml
+
+# Not needed at runtime (keeps the image small and prod free of eval data)
+tests
+eval
+reports
+requirements-dev.txt
+plan

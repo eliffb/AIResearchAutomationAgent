@@ -11,14 +11,20 @@ UPDATED VERSION WITH PDF SUPPORT:
 - Professional styling and formatting
 """
 
+import logging
 import os
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-import markdown
 
 from src.agents.base import Agent, AgentResult
+from src.core.config import get_settings
+from src.core.housekeeping import cleanup_old_reports
+from src.core.html_utils import render_report_html
 from src.pdf.pdf_generator import PDFGenerator
+
+logger = logging.getLogger(__name__)
 
 
 class ReportAgent(Agent):
@@ -76,105 +82,8 @@ class ReportAgent(Agent):
         Path(self.reports_dir).mkdir(parents=True, exist_ok=True)
 
     def _convert_markdown_to_html(self, markdown_content: str, title: str = "Report") -> str:
-        """
-        Convert markdown content to a styled HTML document.
-
-        Takes raw markdown text and converts it to a complete HTML document
-        with professional styling, including support for code blocks, tables,
-        and other markdown features.
-
-        Args:
-            markdown_content: Raw markdown text to convert
-            title: Title for the HTML document (used in <title> tag)
-
-        Returns:
-            str: Complete HTML document with styling
-        """
-        # Convert markdown to HTML with extensions
-        html_content = markdown.markdown(
-            markdown_content,
-            extensions=['fenced_code', 'tables', 'toc']
-        )
-
-        # Wrap in clean HTML template with professional styling
-        wrapped_html = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{title}</title>
-    <style>
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 20px;
-            line-height: 1.6;
-            color: #333;
-        }}
-        h1, h2, h3, h4, h5, h6 {{
-            margin-top: 1.5em;
-            margin-bottom: 0.5em;
-            color: #2c3e50;
-        }}
-        h1 {{
-            border-bottom: 2px solid #3498db;
-            padding-bottom: 0.3em;
-        }}
-        code {{
-            background-color: #f4f4f4;
-            padding: 2px 6px;
-            border-radius: 3px;
-            font-family: 'Courier New', Courier, monospace;
-        }}
-        pre {{
-            background-color: #f4f4f4;
-            padding: 15px;
-            border-radius: 5px;
-            overflow-x: auto;
-        }}
-        pre code {{
-            background-color: transparent;
-            padding: 0;
-        }}
-        table {{
-            border-collapse: collapse;
-            width: 100%;
-            margin: 1em 0;
-        }}
-        th, td {{
-            border: 1px solid #ddd;
-            padding: 12px;
-            text-align: left;
-        }}
-        th {{
-            background-color: #3498db;
-            color: white;
-        }}
-        tr:nth-child(even) {{
-            background-color: #f9f9f9;
-        }}
-        a {{
-            color: #3498db;
-            text-decoration: none;
-        }}
-        a:hover {{
-            text-decoration: underline;
-        }}
-        blockquote {{
-            border-left: 4px solid #3498db;
-            padding-left: 15px;
-            color: #666;
-            margin: 1em 0;
-        }}
-    </style>
-</head>
-<body>
-    {html_content}
-</body>
-</html>"""
-
-        return wrapped_html
+        """Render the report as a complete, sanitized HTML document."""
+        return render_report_html(markdown_content, title)
 
     def run(
         self,
@@ -233,9 +142,11 @@ class ReportAgent(Agent):
                     error=f"Invalid mode '{mode}' for ReportAgent. Use 'overview' or 'compare'."
                 )
 
+            cleanup_old_reports(self.reports_dir, get_settings().report_retention_hours)
+
             # Create filename with timestamp
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            base_filename = f"{timestamp}_{mode}"
+            base_filename = f"{timestamp}_{mode}_{uuid.uuid4().hex[:6]}"
 
             markdown_path = os.path.join(self.reports_dir, f"{base_filename}.md")
             pdf_path = os.path.join(self.reports_dir, f"{base_filename}.pdf")
@@ -250,7 +161,7 @@ class ReportAgent(Agent):
                 html_generated = True
             except Exception as html_error:
                 # Log HTML error but don't fail the entire operation
-                print(f"Warning: HTML generation failed: {str(html_error)}")
+                logger.warning("HTML generation failed: %s", html_error)
                 html_generated = False
                 report_html = None
 
@@ -260,7 +171,7 @@ class ReportAgent(Agent):
                 pdf_generated = True
             except Exception as pdf_error:
                 # Log PDF error but don't fail the entire operation
-                print(f"Warning: PDF generation failed: {str(pdf_error)}")
+                logger.warning("PDF generation failed: %s", pdf_error)
                 pdf_generated = False
                 pdf_path = None
 

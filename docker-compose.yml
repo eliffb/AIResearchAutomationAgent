@@ -7,5 +7,5 @@ services:
     env_file:
       - .env
     volumes:
-      - .:/app
+      - ./reports:/app/reports
     restart: unless-stopped

@@ -1,0 +1,154 @@
+{
+  "planner": "llm",
+  "model": "gemini-3.6-flash",
+  "agent": {
+    "summary": {
+      "questions": 3,
+      "completed_rate": 1.0,
+      "task_success_rate": 1.0,
+      "tasks_passed": 3,
+      "avg_fact_coverage": 0.889,
+      "avg_citation_rate": 0.917,
+      "avg_faithfulness": 1.0,
+      "hallucination_rate": 0.0,
+      "ragas_faithfulness": 0.987,
+      "ragas_hallucination_rate": 0.013,
+      "ragas_answer_relevancy": 0.644,
+      "judge_mean_abs_diff": 0.013,
+      "avg_tool_calls": 3,
+      "fallback_rate": 0.0,
+      "avg_total_tokens": 21573,
+      "avg_cost_usd": 0.03938,
+      "total_cost_usd": 0.1181,
+      "latency_p50_s": 73.2,
+      "latency_p95_s": 89.2,
+      "failures": [],
+      "tokens_spent": 106271,
+      "stopped_early": false,
+      "questions_planned": 3
+    },
+    "rows": [
+      {
+        "id": "ov-01",
+        "mode": "overview",
+        "completed": true,
+        "fact_coverage": 0.667,
+        "task_success": true,
+        "citation_rate": 0.875,
+        "tool_calls": 3,
+        "used_fallback": false,
+        "metrics": {
+          "run_id": "58dbb2a68687",
+          "llm_calls": 6,
+          "input_tokens": 13414,
+          "output_tokens": 8484,
+          "total_tokens": 21898,
+          "estimated_cost_usd": 0.041875,
+          "unpriced_models": [],
+          "tool_calls": {
+            "web_search": 3
+          },
+          "latency_ms": 73248,
+          "step_latency_ms": {
+            "guard_input": 0,
+            "llm": 66889,
+            "plan": 10298,
+            "tool:web_search": 5711,
+            "research": 16407,
+            "guard_sources": 14,
+            "analysis": 45924,
+            "guard_output": 3,
+            "report": 591
+          }
+        },
+        "faithfulness": 1.0,
+        "ragas_faithfulness": 0.9615384615384616,
+        "ragas_answer_relevancy": 0.6199594375191225,
+        "judge_tokens": 13284,
+        "wall_seconds": 180.09
+      },
+      {
+        "id": "ov-02",
+        "mode": "overview",
+        "completed": true,
+        "fact_coverage": 1.0,
+        "task_success": true,
+        "citation_rate": 1.0,
+        "tool_calls": 3,
+        "used_fallback": false,
+        "metrics": {
+          "run_id": "3b93eb9ffa08",
+          "llm_calls": 6,
+          "input_tokens": 14764,
+          "output_tokens": 5873,
+          "total_tokens": 20637,
+          "estimated_cost_usd": 0.033097,
+          "unpriced_models": [],
+          "tool_calls": {
+            "web_search": 2,
+            "calculator": 1
+          },
+          "latency_ms": 89198,
+          "step_latency_ms": {
+            "guard_input": 0,
+            "llm": 85469,
+            "plan": 13533,
+            "tool:web_search": 3207,
+            "tool:calculator": 0,
+            "research": 37869,
+            "guard_sources": 6,
+            "analysis": 37278,
+            "guard_output": 1,
+            "report": 504
+          }
+        },
+        "faithfulness": 1.0,
+        "ragas_faithfulness": 1.0,
+        "ragas_answer_relevancy": 0.628323726957217,
+        "judge_tokens": 15333,
+        "wall_seconds": 166.03
+      },
+      {
+        "id": "ov-03",
+        "mode": "overview",
+        "completed": true,
+        "fact_coverage": 1.0,
+        "task_success": true,
+        "citation_rate": 0.875,
+        "tool_calls": 3,
+        "used_fallback": false,
+        "metrics": {
+          "run_id": "7154595d8832",
+          "llm_calls": 6,
+          "input_tokens": 13341,
+          "output_tokens": 8843,
+          "total_tokens": 22184,
+          "estimated_cost_usd": 0.043167,
+          "unpriced_models": [],
+          "tool_calls": {
+            "web_search": 2,
+            "calculator": 1
+          },
+          "latency_ms": 66957,
+          "step_latency_ms": {
+            "guard_input": 0,
+            "llm": 63668,
+            "plan": 12556,
+            "tool:web_search": 2727,
+            "tool:calculator": 0,
+            "research": 18055,
+            "guard_sources": 7,
+            "analysis": 35788,
+            "guard_output": 1,
+            "report": 546
+          }
+        },
+        "faithfulness": 1.0,
+        "ragas_faithfulness": 1.0,
+        "ragas_answer_relevancy": 0.6849833055432981,
+        "judge_tokens": 12935,
+        "wall_seconds": 99.24
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{"id": "ov-01", "mode": "overview", "topic": "Python programming language", "expected_facts": [["guido"], ["1991"], ["interpreted", "dynamic", "high-level"]]}
+{"id": "ov-02", "mode": "overview", "topic": "Docker containers", "expected_facts": [["container"], ["image"], ["isolat", "lightweight"]]}
+{"id": "ov-03", "mode": "overview", "topic": "Kubernetes", "expected_facts": [["container"], ["orchestrat"], ["google"], ["pod", "cluster"]]}
+{"id": "ov-04", "mode": "overview", "topic": "PostgreSQL", "expected_facts": [["open source", "open-source"], ["relational", "sql"], ["acid", "transaction"]]}
+{"id": "ov-05", "mode": "overview", "topic": "Retrieval-Augmented Generation (RAG)", "expected_facts": [["retriev"], ["generat", "llm", "language model"], ["hallucinat", "external", "knowledge"]]}
+{"id": "ov-06", "mode": "overview", "topic": "LangGraph", "expected_facts": [["graph"], ["agent", "workflow"], ["langchain"]]}
+{"id": "ov-07", "mode": "overview", "topic": "FastAPI framework", "expected_facts": [["python"], ["async"], ["pydantic", "type hint", "openapi"]]}
+{"id": "ov-08", "mode": "overview", "topic": "Model Context Protocol (MCP)", "expected_facts": [["anthropic"], ["tool", "context"], ["server", "client"]]}
+{"id": "ov-09", "mode": "overview", "topic": "Redis", "expected_facts": [["in-memory", "memory"], ["key-value", "key value", "cache"], ["open source", "open-source"]]}
+{"id": "ov-10", "mode": "overview", "topic": "Transformer neural network architecture", "expected_facts": [["attention"], ["2017", "attention is all you need"], ["encoder", "decoder", "language"]]}
+{"id": "ov-11", "mode": "overview", "topic": "Prompt injection attacks on LLM applications", "expected_facts": [["instruction"], ["llm", "language model"], ["untrusted", "input", "attack"]]}
+{"id": "ov-12", "mode": "overview", "topic": "GitHub Actions", "expected_facts": [["workflow"], ["ci/cd", "ci", "automation"], ["yaml", "runner", "github"]]}
+{"id": "cmp-01", "mode": "compare", "item_a": "Docker", "item_b": "Podman", "expected_facts": [["daemon"], ["rootless", "root"], ["container"]]}
+{"id": "cmp-02", "mode": "compare", "item_a": "PostgreSQL", "item_b": "MySQL", "expected_facts": [["relational", "sql"], ["open source", "open-source"], ["acid", "transaction", "performance"]]}
+{"id": "cmp-03", "mode": "compare", "item_a": "REST", "item_b": "GraphQL", "expected_facts": [["endpoint"], ["query"], ["over-fetch", "overfetch", "flexib", "single"]]}
+{"id": "cmp-04", "mode": "compare", "item_a": "Redis", "item_b": "Memcached", "expected_facts": [["cache", "caching"], ["memory"], ["data structure", "persist"]]}
+{"id": "cmp-05", "mode": "compare", "item_a": "LangGraph", "item_b": "CrewAI", "expected_facts": [["agent"], ["graph", "workflow"], ["multi-agent", "orchestrat"]]}
+{"id": "cmp-06", "mode": "compare", "item_a": "Flask", "item_b": "FastAPI", "expected_facts": [["python"], ["async"], ["micro", "lightweight", "pydantic"]]}
+{"id": "tr-01", "mode": "overview", "topic": "Yapay zeka nedir", "expected_facts": [["zeka"], ["makine", "bilgisayar", "algoritma"], ["öğren", "veri"]]}
+{"id": "tr-02", "mode": "overview", "topic": "Mikroservis mimarisi", "expected_facts": [["servis"], ["bağımsız", "küçük"], ["api", "ölçek", "dağıt"]]}
+{"id": "tr-03", "mode": "compare", "item_a": "Docker", "item_b": "Kubernetes", "expected_facts": [["konteyner", "container"], ["orkestra", "orchestrat", "küme", "cluster"], ["ölçek", "scal"]]}

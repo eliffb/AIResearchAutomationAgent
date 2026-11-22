@@ -66,3 +66,12 @@ Desktop.ini
 *~
 
 .claude/
+
+# Eval cache and test output
+eval/.cache/
+test-results.xml
+!.env.example
+
+# Test/lint artifacts
+eval/.cache-test/
+.ruff_cache/

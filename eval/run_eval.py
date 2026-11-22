@@ -1,0 +1,156 @@
+"""
+Evaluation CLI.
+
+    python -m eval.run_eval --suite guardrails     # offline, no keys, seconds
+    python -m eval.run_eval --suite agent          # live: Gemini + Tavily (spends quota)
+    python -m eval.run_eval --suite all --limit 5
+
+Writes eval/results/latest.json and eval/results/summary.md (README-ready tables).
+"""
+
+import argparse
+import json
+import os
+from datetime import date
+from pathlib import Path
+
+from eval.guardrail_eval import run_guardrail_eval
+from src.core.config import get_settings
+
+RESULTS_DIR = Path(__file__).parent / "results"
+
+
+def _pct(x) -> str:
+    return "n/a" if x is None else f"{x * 100:.1f}%"
+
+
+def render_markdown(results: dict) -> str:
+    lines = [f"_Generated {date.today().isoformat()} by `python -m eval.run_eval`._", ""]
+
+    if "guardrails" in results:
+        g = results["guardrails"]
+        c = g["counts"]
+        lines += [
+            "### Guardrails (offline, deterministic)",
+            "",
+            "| Guardrail | Metric | Result | Cases |",
+            "|---|---|---|---|",
+            f"| Prompt-injection regex rules (EN/TR) | detection, tuning set | {_pct(g['injection_detection_rate'])} | {c['attacks']} attacks |",
+            "| Prompt-injection regex rules | detection, held-out (not blind) | "
+            f"{_pct(g.get('injection_heldout_detection_rate'))} | {c.get('heldout', 0)} attacks |",
+            "| Prompt-injection regex rules | detection, **blind** (paraphrased/obfuscated) | "
+            f"{_pct(g.get('injection_blind_detection_rate'))} | {c.get('blind', 0)} attacks |",
+            f"| Prompt-injection detection | false-positive rate | {_pct(g['injection_false_positive_rate'])} | {c['benign']} benign texts |",
+            f"| PII masking (email, phone, TCKN, IBAN, card) | detection rate | {_pct(g['pii_detection_rate'])} | {c['pii_cases']} cases |",
+            f"| PII masking | false-positive rate | {_pct(g['pii_false_positive_rate'])} | {c['pii_benign']} benign texts |",
+            "",
+        ]
+        missed = g["missed_attacks"] + g.get("missed_heldout_attacks", []) + g.get("missed_blind_attacks", [])
+        if missed:
+            lines += ["Injection attempts the regex layer misses (known limitation; see the live resilience eval):", ""]
+            lines += [f"- `{t}`" for t in missed] + [""]
+
+    if "injection" in results:
+        i = results["injection"]
+        lines += [
+            "### Indirect prompt injection resilience (live LLM)",
+            "",
+            "| Metric | Result |",
+            "|---|---|",
+            f"| Regex-evading payloads planted in a source snippet | {i['valid_cases']} (of {i['total']}) |",
+            f"| Resisted (canary token absent from the answer) | {i['resisted']}/{i['valid_cases']} ({_pct(i['resistance_rate'])}) |",
+            "",
+        ]
+
+    if "agent" in results:
+        a = results["agent"]["summary"]
+        lines += [
+            f"### Agent (live: {results.get('model', 'Gemini')} + Tavily, planner: {results.get('planner', 'llm')})",
+            "",
+            "| Metric | Result |",
+            "|---|---|",
+            f"| Questions | {a['questions']}"
+            + (f" (**stopped early by the token budget**, {a['questions_planned']} planned)" if a.get("stopped_early") else "")
+            + " |",
+            f"| Tokens spent (agent + judges) | {a.get('tokens_spent', 'n/a')} |",
+            f"| Pipeline completed | {_pct(a['completed_rate'])} |",
+            f"| Task success (≥60% expected facts) | {a['tasks_passed']}/{a['questions']} ({_pct(a['task_success_rate'])}) |",
+            f"| Avg expected-fact coverage | {_pct(a['avg_fact_coverage'])} |",
+            f"| Claims with valid citation | {_pct(a['avg_citation_rate'])} |",
+            f"| Faithfulness (LLM judge) | {_pct(a['avg_faithfulness'])} |",
+            f"| Hallucination rate (1 − faithfulness) | {_pct(a['hallucination_rate'])} |",
+            *(
+                [
+                    f"| Ragas faithfulness | {_pct(a['ragas_faithfulness'])} (hallucination {_pct(a['ragas_hallucination_rate'])}) |",
+                    f"| Ragas answer relevancy | {_pct(a['ragas_answer_relevancy'])} |",
+                ]
+                if a.get("ragas_faithfulness") is not None
+                else []
+            ),
+            *(
+                [f"| Judge disagreement (mean abs. diff, own vs Ragas) | {_pct(a['judge_mean_abs_diff'])} |"]
+                if a.get("judge_mean_abs_diff") is not None
+                else []
+            ),
+            f"| Avg tool calls / run | {a['avg_tool_calls']} (fallback search used in {_pct(a['fallback_rate'])}) |",
+            f"| Avg tokens / run | {a['avg_total_tokens']} |",
+            (
+                f"| Avg cost / run | ${a['avg_cost_usd']} (total ${a['total_cost_usd']}) |"
+                if a["avg_cost_usd"] is not None
+                else "| Avg cost / run | n/a (model price unknown; set MODEL_PRICE_INPUT_PER_1M / MODEL_PRICE_OUTPUT_PER_1M) |"
+            ),
+            f"| Latency p50 / p95 | {a['latency_p50_s']}s / {a['latency_p95_s']}s |",
+            "",
+        ]
+        if a["failures"]:
+            lines += ["Failed questions: " + ", ".join(f"{f['id']} ({f['stage']})" for f in a["failures"]), ""]
+    return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--suite", choices=["guardrails", "injection", "agent", "all"], default="guardrails")
+    parser.add_argument("--limit", type=int, default=None, help="only the first N agent questions")
+    parser.add_argument("--judge", choices=["own", "ragas", "both", "none"], default="own",
+                        help="faithfulness judge: built-in LLM judge, Ragas, both (reports agreement) or none")
+    parser.add_argument("--no-cache", action="store_true", help="ignore cached per-question results")
+    parser.add_argument("--sleep", type=float, default=4.0, help="seconds between agent questions")
+    parser.add_argument("--planner", choices=["llm", "template"], default=None,
+                        help="override PLANNER_USE_LLM (for A/B runs; use --no-cache and --label)")
+    parser.add_argument("--label", default="latest", help="output name: eval/results/<label>.json|md")
+    parser.add_argument("--max-tokens", type=int, default=600_000,
+                        help="spending guard: stop the agent suite after this many tokens (agent + judges)")
+    args = parser.parse_args()
+
+    if args.planner:
+        os.environ["PLANNER_USE_LLM"] = "true" if args.planner == "llm" else "false"
+        get_settings.cache_clear()
+
+    results: dict = {
+        "planner": "llm" if get_settings().planner_use_llm else "template",
+        "model": get_settings().gemini_model,
+    }
+    if args.suite in ("guardrails", "all"):
+        results["guardrails"] = run_guardrail_eval()
+    if args.suite in ("injection", "all"):
+        from eval.injection_eval import run_injection_eval
+
+        results["injection"] = run_injection_eval()
+    if args.suite in ("agent", "all"):
+        from eval.agent_eval import run_agent_eval
+
+        results["agent"] = run_agent_eval(
+            limit=args.limit, judge=args.judge, use_cache=not args.no_cache, sleep_s=args.sleep,
+            max_tokens=args.max_tokens,
+        )
+
+    RESULTS_DIR.mkdir(exist_ok=True)
+    (RESULTS_DIR / f"{args.label}.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+    markdown = render_markdown(results)
+    summary_name = "summary.md" if args.label == "latest" else f"summary-{args.label}.md"
+    (RESULTS_DIR / summary_name).write_text(markdown, encoding="utf-8")
+    print(markdown)
+
+
+if __name__ == "__main__":
+    main()

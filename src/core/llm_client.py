@@ -1,127 +1,164 @@
 """
-LLM client wrapper for Google Gemini API.
+LLM client for Google Gemini (``google-genai`` SDK).
 
-This module provides a simple wrapper around the Google Gemini API
-for generating text completions in the research automation system.
+``LLMClient`` is the small interface the rest of the code depends on, so a
+second provider (e.g. OpenAI) can be added without touching agents.
+``GeminiClient`` records token usage and latency into the active run tracker.
 """
 
-import google.generativeai as genai
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from google import genai
+from google.genai import types
 
 from src.core.config import get_settings
+from src.observability import record_llm
+
+logger = logging.getLogger(__name__)
+
+@dataclass
+class ToolCall:
+    name: str
+    args: dict[str, Any]
+
+
+@dataclass
+class ToolTurn:
+    """One model turn in a tool-calling conversation."""
+
+    text: str = ""
+    calls: list[ToolCall] = field(default_factory=list)
+    raw: Any = None  # provider-native content, replayed verbatim on the next turn
+
+
+# Provider-neutral conversation messages:
+#   {"role": "user",  "text": str}
+#   {"role": "model", "text": str, "calls": [ToolCall], "raw": Any}
+#   {"role": "tool",  "name": str, "content": dict}
+Message = dict[str, Any]
+
+
+class LLMClient(Protocol):
+    """Minimal provider-agnostic interface used by the agents."""
+
+    model_name: str
+
+    def generate(self, prompt: str, json_mode: bool = False) -> str: ...
+
+    def generate_with_tools(self, messages: list[Message], tools: list[dict]) -> ToolTurn: ...
 
 
 class GeminiClient:
-    """
-    Wrapper client for Google Gemini API.
+    """Gemini implementation of ``LLMClient``.
 
-    Provides a simple interface for generating text completions using
-    Google's Gemini models. Handles API authentication and model
-    configuration automatically.
-
-    The client uses the LLM_API_KEY from configuration, which should be
-    set to your Google Gemini API key in the .env file.
-
-    Attributes:
-        model_name: Name of the Gemini model to use (default: "gemini-pro")
-
-    Example:
-        >>> from src.core.llm_client import GeminiClient
-        >>> client = GeminiClient()
-        >>> response = client.generate("Explain quantum computing in simple terms")
-        >>> print(response)
-
-        >>> # Use a different model
-        >>> client = GeminiClient(model_name="gemini-2.5-flash")
-        >>> response = client.generate("Write a research summary")
+    The API key is read from GEMINI_API_KEY (legacy LLM_API_KEY also accepted).
     """
 
-    def __init__(self, model_name: str = "gemini-2.5-flash") -> None:
-        """
-        Initialize the Gemini client.
-
-        Loads API key from configuration and configures the Gemini API.
-        The API key is read from the LLM_API_KEY setting in your .env file.
-
-        Args:
-            model_name: Name of the Gemini model to use.
-                       Default is "gemini-pro".
-                       Other options include:
-                       - "gemini-pro": Fast and efficient for text
-                       - "gemini-1.5-pro": Enhanced capabilities
-                       - "gemini-pro-vision": For multimodal tasks
-
-        Raises:
-            ValueError: If API key is not configured
-
-        Note:
-            Get your API key from: https://makersuite.google.com/app/apikey
-            Set it in .env as: LLM_API_KEY=your_gemini_api_key_here
-
-        Example:
-            >>> client = GeminiClient()
-            >>> # or with custom model
-            >>> client = GeminiClient(model_name="gemini-2.5-flash")
-        """
-        # Load settings
+    def __init__(self, model_name: str | None = None, timeout_s: float = 60.0) -> None:
         settings = get_settings()
+        api_key = settings.effective_llm_key
+        # The SDK client is created lazily-safe: a missing key fails at call time
+        # with a clear message rather than at import/startup.
+        self._client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=int(timeout_s * 1000),
+                # Transient overload / rate-limit errors are common on shared and
+                # free tiers: retry a few times with exponential backoff.
+                retry_options=types.HttpRetryOptions(
+                    attempts=5, initial_delay=2.0, max_delay=30.0, exp_base=2.0,
+                    http_status_codes=[429, 500, 502, 503, 504],
+                ),
+            ),
+        )
+        self.model_name = model_name or settings.gemini_model
+        self.thinking_level = settings.gemini_thinking_level.strip().lower()
 
-        # Configure Gemini API with key from settings
-        # LLM_API_KEY in .env should contain your Gemini API key
-        genai.configure(api_key=settings.llm_api_key)
+    def _thinking_config(self) -> types.ThinkingConfig | None:
+        """Thinking level for Gemini 3 models; None keeps the model default."""
+        level = self.thinking_level
+        if level in ("", "default", "none") or not self.model_name.startswith("gemini-3"):
+            return None
+        return types.ThinkingConfig(thinking_level=level.upper())
 
-        # Store model name
-        self.model_name = model_name
+    def generate(self, prompt: str, json_mode: bool = False) -> str:
+        """Generate text for ``prompt``; with ``json_mode`` the model returns raw JSON."""
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json" if json_mode else None,
+            thinking_config=self._thinking_config(),
+        )
+        response = self._call(prompt, config)
+        text = response.text
+        if not text:
+            raise ValueError("LLM returned an empty response")
+        return text
 
-    def generate(self, prompt: str) -> str:
-        """
-        Generate text completion using Gemini model.
+    def generate_with_tools(self, messages: list[Message], tools: list[dict]) -> ToolTurn:
+        """One tool-calling turn. The model may answer in text and/or request tools;
+        executing the tools is the caller's job (automatic calling is disabled)."""
+        declarations = [
+            types.FunctionDeclaration(
+                name=t["name"], description=t["description"],
+                parameters_json_schema=t["parameters"],
+            )
+            for t in tools
+        ]
+        config = types.GenerateContentConfig(
+            tools=[types.Tool(function_declarations=declarations)],
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            thinking_config=self._thinking_config(),
+        )
+        response = self._call(self._to_contents(messages), config)
+        content = response.candidates[0].content if response.candidates else None
+        parts = (content.parts or []) if content else []
+        calls = [
+            ToolCall(name=p.function_call.name, args=dict(p.function_call.args or {}))
+            for p in parts
+            if p.function_call
+        ]
+        text = "".join(p.text for p in parts if p.text and not p.thought)
+        return ToolTurn(text=text, calls=calls, raw=content)
 
-        Sends a prompt to the Gemini model and returns the generated
-        text response. This is a synchronous call that waits for the
-        model to complete generation.
+    # ------------------------------------------------------------ internals
 
-        Args:
-            prompt: The text prompt to send to the model.
-                   Should be clear and specific for best results.
+    def _call(self, contents: Any, config: types.GenerateContentConfig):
+        """Single SDK call + token/latency tracking."""
+        start = time.perf_counter()
+        response = self._client.models.generate_content(
+            model=self.model_name, contents=contents, config=config
+        )
+        usage = response.usage_metadata
+        record_llm(
+            self.model_name,
+            (usage.prompt_token_count or 0) if usage else 0,
+            ((usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)) if usage else 0,
+            time.perf_counter() - start,
+        )
+        return response
 
-        Returns:
-            str: Generated text response from the model
-
-        Raises:
-            Exception: If the API call fails (network error, rate limit, etc.)
-            ValueError: If the response is empty or malformed
-
-        Example:
-            >>> client = GeminiClient()
-            >>>
-            >>> # Simple completion
-            >>> prompt = "Summarize the key benefits of machine learning"
-            >>> response = client.generate(prompt)
-            >>> print(response)
-            >>>
-            >>> # Structured prompt
-            >>> prompt = '''
-            ... Analyze the following topic: Artificial Intelligence
-            ...
-            ... Provide:
-            ... 1. A brief summary
-            ... 2. Three key points
-            ... 3. Pros and cons
-            ... '''
-            >>> response = client.generate(prompt)
-
-        Note:
-            - Uses synchronous API calls (blocking)
-            - Default model: gemini-pro
-            - Rate limits apply based on your API tier
-            - For long prompts (>8K tokens), consider using gemini-1.5-pro
-            - Temperature and other parameters use model defaults
-        """
-        # Create model instance
-        model = genai.GenerativeModel(self.model_name)
-
-        # Generate content from prompt
-        response = model.generate_content(prompt)
-
-        # Extract and return text from response
-        return response.text
+    @staticmethod
+    def _to_contents(messages: list[Message]) -> list[types.Content]:
+        contents: list[types.Content] = []
+        for m in messages:
+            role = m["role"]
+            if role == "tool":
+                part = types.Part.from_function_response(name=m["name"], response=m["content"])
+                last = contents[-1] if contents else None
+                if last is not None and last.role == "user" and last.parts and last.parts[-1].function_response:
+                    last.parts.append(part)  # parallel tool results share one Content
+                else:
+                    contents.append(types.Content(role="user", parts=[part]))
+                continue
+            if role == "user":
+                contents.append(types.Content(role="user", parts=[types.Part.from_text(text=m["text"])]))
+            elif role == "model":
+                if m.get("raw") is not None:  # replay original content (keeps thought signatures)
+                    contents.append(m["raw"])
+                    continue
+                parts = [types.Part.from_text(text=m["text"])] if m.get("text") else []
+                parts += [types.Part.from_function_call(name=c.name, args=c.args) for c in m.get("calls", [])]
+                contents.append(types.Content(role="model", parts=parts))
+        return contents

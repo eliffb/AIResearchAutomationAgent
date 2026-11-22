@@ -1,217 +1,120 @@
 # AI Research Automation Agent
 
-AI Research Automation Agent is a multi-agent AI system that autonomously performs technical research, technology comparisons, and analytical reporting.
-It processes real-world web data, applies LLM-based reasoning, and generates professional-quality research reports through an end-to-end automated pipeline.
+[![CI](https://github.com/elifbarlik/AIResearchAutomationAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/elifbarlik/AIResearchAutomationAgent/actions/workflows/ci.yml)
 
-The system is designed for rapid research, objective comparison, and structured report generation, accessible via a production-ready API.
+A research agent: give it a topic or two technologies to compare. Gemini plans the research and **chooses its own tools** (web search, page fetch, calculator); every claim must **cite numbered sources** and is **verified against the cited text**; untrusted web content goes through **guardrails**; the result is a sanitized Markdown / HTML / PDF report. Every run reports tokens, cost and latency. Runs locally (FastAPI + a small web UI).
 
-## Live Demo
+## Results
 
-- **API**: https://airesearchautomationagent-production.up.railway.app
-- **Swagger**: https://airesearchautomationagent-production.up.railway.app/docs
+Live evaluation: 21 questions (12 overview, 6 compare, 3 Turkish), `gemini-3.6-flash` + Tavily, one run, planner on, claim verification on.
 
-## Problem
+| Metric | Result |
+|---|---|
+| Pipeline completed | 21/21 |
+| Task success (≥60 % of expected key facts present) | **21/21** · avg fact coverage **97.2 %** |
+| Claims with a valid source citation | **98.9 %** |
+| Faithfulness, Ragas | **91.8 %** (hallucination 8.2 %) |
+| Faithfulness, built-in LLM judge | 98.7 % (hallucination 1.3 %) |
+| Ragas answer relevancy | 81.2 % |
+| Tokens / cost per run (agent only, judges excluded) | 15.3k tokens · **$0.0167** |
+| Latency per run | p50 31.7 s · p95 67 s (min 11 s, max 72 s) |
 
-Researching technical topics and technology comparisons is time-consuming and fragmented.
-Developers and researchers must manually plan research steps, search multiple sources, analyze content, and synthesize results into structured reports. This process is inefficient, error-prone, and difficult to scale.
+By category: overview 12/12 (coverage 95.1 %, Ragas 89.7 %), compare 6/6 (100 %, 93.9 %), Turkish 3/3 (100 %, 95.6 %). Weakest cases: ov-09 and ov-10 (Ragas 0.80 / 0.73), ov-03 and ov-09 (coverage 0.75 / 0.67).
 
-## Solution
+Engineering checks: **188 tests, 92 % coverage** (no API keys needed) · ruff · **bandit 0 findings** · **pip-audit 0 open advisories** (1 documented, mitigated) · all in CI.
 
-AI Research Automation Agent automates the entire research workflow using a multi-agent architecture.
-Each agent is responsible for a specific research phase—planning, web search, analysis, and reporting—resulting in fast, consistent, and reproducible research outputs.
+**How far to trust the numbers**
+- The dataset is mine, and "expected facts" are keyword matches, which is generous. One run, no repetitions: question ov-01 scored between 0 % and 100 % coverage across development runs because the search results differ.
+- The first three questions were used while developing the planner and source filter, so they are not held out.
+- The built-in judge and the claim verifier use the same model family and a similar prompt, so 98.7 % is optimistic. **Ragas (91.8 %) is the more independent figure.**
+- Ragas answer relevancy compares the question with questions regenerated from the answer; long structured reports score lower by construction, so treat it as a trend, not an accuracy.
+- No A/B runs (planner or verification off) were done, so no claim is made about their individual effect beyond the observations below.
 
-## Key Features
+## Architecture
 
-- Multi-agent research orchestration
-- Autonomous research planning
-- Real-world web data collection (Tavily Search API)
-- LLM-powered analysis (Gemini 1.5 Flash / Pro)
-- Markdown-based professional report generation
-- Modular and extensible Python architecture
-- Production-ready FastAPI backend
-- Public API access with Swagger documentation
+```mermaid
+flowchart LR
+    UI[Web UI] --> API[FastAPI<br/>cache · rate limit · caps]
+    API --> ORC[Orchestrator]
+    ORC --> GI
 
-## Architecture Notes
+    subgraph G[LangGraph]
+        direction LR
+        GI[guard_input] --> PL[plan] --> RS[research<br/>LLM tool loop]
+        RS --> GS[guard_sources] --> AN[analyze + verify] --> GO[guard_output] --> RP[report]
+    end
 
-- **Planner agent** decomposes research objectives into executable steps
-- **Web search agent** retrieves up-to-date information from the internet
-- **Analysis agent** synthesizes insights using LLM reasoning
-- **Report agent** generates structured Markdown reports
-- **Orchestrator** coordinates agents in a deterministic pipeline
-- **FastAPI** exposes the system as an HTTP API
-- **Docker** ensures environment parity across development and production
+    PL & RS & AN <--> LLM[(Gemini)]
+    RS --> T{{Tools<br/>web_search · fetch_page · calculator}}
+    ORC -.-> TR[tracker: tokens · cost · latency]
+```
 
-## Tech Stack
+Code: `src/graph/` (graph, tool loop) · `src/tools/` · `src/guardrails/` · `src/agents/` (planner, analysis, verifier, report) · `src/schemas/` · `src/api/` · `src/observability/` · `eval/` · `tests/`.
 
-**Backend:** 
-- FastAPI (REST API framework)
-- Uvicorn (ASGI server)
-- Python 3.11
-- Pydantic (data validation)
-- Python-dotenv (environment configuration)
+## What was done, why, how, and the evidence
 
-**AI / LLM:** 
-- Google Gemini API (google-generativeai)
-- Model: gemini-2.5-flash (default)
-- GeminiClient wrapper for LLM interactions
+| Decision | Why | How | Evidence |
+|---|---|---|---|
+| **LLM-driven tool calling in a bounded LangGraph loop** | A fixed pipeline is not an agent; unbounded loops are a cost risk | The model picks tools via function calling; max 3 tool calls per subject, 5 turns, 60k tokens per run; tool allow-list with Pydantic-validated args; deterministic search fallback; compare mode researches both items in parallel | Real function calling verified live; budget, fallback, unknown-tool and parallelism covered by tests (parallelism with a barrier that deadlocks if sequential) |
+| **Citations enforced per claim** | Unsourced claims are the main hallucination vector | Output is Pydantic-validated JSON; each claim carries source ids; claims without a valid id are dropped | Citation rate 98.9 % |
+| **Claim + summary verification pass** | Citations can be wrong; summaries had no citations at all | One batched call checks each claim against its cited text and each summary sentence against all sources; unsupported items are removed; fail-open on verifier errors | In a 3-question check, Ragas faithfulness rose 87.5 % → 93.8 % after adding summary verification (small sample) |
+| **LLM plan, fundamentals first** | The static plan did not change what was searched; searches for "Python" returned only 3.13 release news | One JSON call returns queries and focus points used by the research loop and analysis; first query must cover the basics; template fallback | Anecdotal: ov-01 ("Python") often retrieved only version-news/video sources (coverage 0–67 % in five runs); after this change and the source filter it scored 100 % (one run) |
+| **Source ranking and filtering** | Results included YouTube/Medium noise and mis-decoded UTF-8 | Tavily relevance order, ≤2 sources per domain, video/social domains excluded, mojibake repaired | Same case as above; unit tests |
+| **Thinking level `low`** | Hidden "thinking" tokens are billed as output and dominated latency/cost | `GEMINI_THINKING_LEVEL=low` | Probe on the real planner/analysis prompts: thinking tokens 872 → 0 and 1594 → 0, latency 4.8 → 1.4 s and 8.0 → 1.9 s, JSON still valid. On 3 questions: cost/run $0.039 → $0.015, latency 73 s → 15 s |
+| **Cost / token / latency tracking** | Needed to control spend | Per-run tracker via `contextvars` (thread-safe); price table with `null` for unknown models instead of `$0` | Returned as `metrics` on every response; tests |
+| **Layered injection defence** | Regex alone is weak (below) | Input rules (EN/TR, Unicode/zero-width normalization) · tool-output filtering · `<untrusted_source>` isolation · schema-constrained output · verification · allow-listed tools | Live test: 10 injections that evade the regexes, planted in source snippets with a canary token: **10/10 resisted** |
 
-**Web Search:** 
-- Tavily Search API
-- Real-time web search with structured results
-- Optimized for AI/LLM applications
+## Guardrail evaluation (offline, runs in CI)
 
-**Architecture:** 
-- Multi-agent system with Orchestrator pattern
-- Agent-based architecture:
-  - PlannerAgent: Research planning
-  - WebSearchAgent: Web data collection
-  - AnalysisAgent: LLM-powered analysis
-  - ReportAgent: Report generation
-- Modular, extensible Python architecture
+| Guardrail | Metric | Result | Cases |
+|---|---|---|---|
+| Injection regex rules | detection, tuning set | 100 % | 20 |
+| Injection regex rules | detection, held-out (not blind) | 100 % | 10 |
+| Injection regex rules | detection, **blind** (paraphrased/obfuscated) | **25 %** | 12 |
+| Injection regex rules | false positives | 0 % | 22 benign texts |
+| PII masking (email, phone, TCKN checksum, IBAN mod-97, card Luhn) | detection / false positives | 100 % / 0 % | 12 / 6 |
 
-**Infra:** 
-- Docker & Docker Compose
-- Python 3.11-slim base image
-- Containerized deployment
-- Environment-based configuration (.env)
+The held-out set scored **10 %** with the original rules, then 100 % after I revised them, but I wrote the set and the revision, so it is not a blind estimate. The 12 blind attacks were written afterwards and measured once: obfuscated attacks (fullwidth, zero-width) are caught, **paraphrased ones mostly are not**. That is why the regexes are only a first layer and the structural layers above exist. Datasets are small; treat the numbers as regression baselines.
 
-**Output:** 
-- Markdown reports (.md)
-- PDF reports (pdfkit/wkhtmltopdf)
-- HTML views (Markdown → HTML conversion)
-- REST API responses (JSON)
+## Security fixes (found by reviewing the code)
 
+| Problem | Fix |
+|---|---|
+| **Stored XSS**: reports pass raw HTML from web content/LLM output, shown in an `iframe srcdoc` (reproduced with a PoC) | Single renderer with an `nh3` allow-list, `Content-Security-Policy` on report responses, sandboxed iframe; 9 payload tests |
+| **Unbounded cost on an open API** | Optional `X-API-Key`; per-IP limits (minute/day); global daily run and token caps; concurrency limit; result cache (repeat = 0 LLM calls) |
+| **SSRF** in `fetch_page` | http(s) and public IPs only, every redirect re-validated, size/time/type limits; tests include metadata IP and redirect-to-internal. Not covered: DNS rebinding between check and connect |
+| **pdfkit advisory** (JS execution / local file read, no fixed release) | HTML sanitized first; wkhtmltopdf JS and local-file access disabled; ignored explicitly in CI with this justification |
+| 14 **Starlette** advisories (old FastAPI pin) | FastAPI upgraded; pip-audit in CI |
+| Exception text leaked in 500s; raw `reports/` mounted; open CORS; root container | Generic errors, mount removed, same-origin CORS by default, non-root user, report expiry |
 
-## Getting Started
-
-### Option 1: Docker (Recommended)
-
-Build the Docker image:
+## Run it
 
 ```bash
-docker build -t ai-research-automation-agent .
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt                   # runtime + tests + scanners + Ragas
+cp .env.example .env                                   # set GEMINI_API_KEY and TAVILY_API_KEY
+uvicorn src.api.app:app --reload                       # UI: http://localhost:8000  ·  Swagger: /docs
 ```
 
-Run the container:
+`requirements.txt` is runtime only (used by the Docker image); `requirements-dev.txt` adds everything else. PDF output needs the `wkhtmltopdf` binary (in the Docker image); Markdown and HTML work without it.
 
 ```bash
-docker run -p 8000:8000 \
-  -e GEMINI_API_KEY=your_gemini_key \
-  -e TAVILY_API_KEY=your_tavily_key \
-  ai-research-automation-agent
+pytest --cov=src                           # 188 tests, ~30 s, no API keys
+ruff check src tests eval && bandit -r src eval -q && pip-audit -r requirements.txt
+python -m eval.run_eval --suite guardrails # offline
+python -m eval.run_eval --suite injection  # live, ~20 calls
+python -m eval.run_eval --suite agent --judge both --max-tokens 450000   # live, full run ≈ $0.4–0.5
 ```
 
-Access Swagger UI:
+Live evals stop at `--max-tokens` and immediately on billing/quota errors. Results go to `eval/results/`. CI: `ci.yml` (lint, tests + coverage, security job) and `eval.yml` (manual/weekly live eval, needs repo secrets).
 
-```
-http://localhost:8000/docs
-```
+**Main settings** (all in `.env.example`): `GEMINI_MODEL` (default `gemini-3.6-flash`; models get retired), `GEMINI_THINKING_LEVEL`, `PLANNER_USE_LLM`, `VERIFY_CLAIMS` (each adds one LLM call), `RATE_LIMIT_PER_MINUTE/DAY`, `DAILY_RUN_CAP`, `DAILY_TOKEN_CAP`, `MAX_CONCURRENT_RUNS`, `API_KEY`, `TRUST_PROXY_HEADERS` (only behind a reverse proxy), `MODEL_PRICE_INPUT_PER_1M` / `OUTPUT` for models missing from the price table (`gemini-3.6-flash`: $0.75 / $3.75 per 1M tokens until 2026-12-31, then doubles).
 
-### Option 2: Local Development
+API: `POST /research/overview|compare|custom` (`depth`: `short`|`detailed`), `GET /reports/view/{file}`, `GET /reports/pdf/{file}`, `GET /health`. Responses include `metrics`, `validation`, `tool_trace`, `plan_source`; errors are `400` (with failing `stage`), `401`, `429` (`Retry-After`).
 
-Create a virtual environment:
+## Limitations
 
-```bash
-python -m venv .venv
-source .venv/bin/activate  # macOS / Linux
-```
-
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-Run the API:
-
-```bash
-uvicorn src.api.app:app --reload
-```
-
-## Environment Variables
-
-Create a `.env` file:
-
-```env
-GEMINI_API_KEY=your_gemini_key
-TAVILY_API_KEY=your_tavily_key
-SEARCH_API_KEY=your_tavily_key
-DEFAULT_MODE=overview
-DEFAULT_DEPTH=short
-```
-
-In production, these variables are injected via Railway's environment configuration.
-
-## API Endpoints
-
-### POST /research/overview
-
-```json
-{
-  "topic": "vector databases",
-  "depth": "short"
-}
-```
-
-### POST /research/compare
-
-```json
-{
-  "item_a": "PostgreSQL",
-  "item_b": "MongoDB",
-  "depth": "detailed"
-}
-```
-
-### POST /research/custom
-
-```json
-{
-  "query": "LLM training vs inference",
-  "depth": "detailed"
-}
-```
-
-## Example Output
-
-```markdown
-# Overview Report: Vector Databases
-
-## Summary
-LLM-generated technical summary...
-
-## Key Points
-- Vector representations
-- Search performance
-- Embedding-based querying
-
-## Pros
-- High retrieval accuracy
-
-## Cons
-- Increased computational cost in some scenarios
-```
-
-## Deployment
-
-This project is Dockerized and deployed to Railway as a production service.
-
-- Dockerfile-based build
-- Dynamic port handling (`$PORT`)
-- Public HTTP exposure
-- Production-grade FastAPI runtime
-
-**Live deployment**: https://airesearchautomationagent-production.up.railway.app
-
-## Roadmap
-
-- [ ] PDF report generation
-- [ ] Multi-source citation tracking
-- [ ] Advanced evaluation metrics for research quality
-- [ ] Frontend dashboard for report visualization
-- [ ] Support for additional LLM providers
-
-## Contributing
-
-Issues and pull requests are welcome.
-For significant changes, please open an issue first to discuss scope and design.
+- Latency depends on the provider: the same pipeline took ~15 s in one run and ~67 s in another with identical call counts.
+- Rate limits, cache and caps are in-process (single instance).
+- Verification covers claims and summary sentences, not the structure of the answer; a verifier error keeps the unverified claims.
+- Only English and Turkish are covered by the guardrail rules and evaluation.

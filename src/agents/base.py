@@ -3,7 +3,7 @@ Base agent class and result types for the multi-agent system.
 
 This module defines the abstract base class that all agents in the system
 will inherit from, as well as common data structures for agent results.
-All concrete agent implementations (e.g., PlannerAgent, WebSearchAgent,
+All concrete agent implementations (e.g., PlannerAgent, AnalysisAgent,
 AnalysisAgent, ReportAgent) must inherit from the Agent class and implement
 the required abstract methods.
 """

@@ -7,13 +7,21 @@ the multi-agent research system.
 
 import os
 from pathlib import Path
-import markdown
-from fastapi import FastAPI, HTTPException, Query
+from typing import Literal
+import logging
+import re
+
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from src.api.limits import RequestGuard
+from src.core.html_utils import REPORT_CSP, render_report_html
+from src.core.config import get_settings
 from src.core.orchestrator import Orchestrator
+
+logger = logging.getLogger(__name__)
 
 
 app = FastAPI(
@@ -23,8 +31,10 @@ app = FastAPI(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    # The UI is served from the same origin, so cross-origin access is opt-in
+    # via CORS_ORIGINS (comma-separated). Credentials are not needed.
+    allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -44,141 +54,94 @@ REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 # =========================================
 # INITIALIZATION
 # =========================================
-orc = Orchestrator()
-app.mount("/static/reports", StaticFiles(directory=REPORTS_DIR), name="reports")
+_orchestrator: Orchestrator | None = None
+
+
+def get_orchestrator() -> Orchestrator:
+    """Create the orchestrator lazily so importing the app never needs API keys."""
+    global _orchestrator
+    if _orchestrator is None:
+        _orchestrator = Orchestrator()
+    return _orchestrator
+
+
+guard = RequestGuard()
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    return response
+
+
+def _cache_key(kwargs: dict) -> str:
+    norm = {k: (v.strip().lower() if isinstance(v, str) else v) for k, v in sorted(kwargs.items())}
+    return repr(norm)
+
+
+def run_guarded(request: Request, **kwargs) -> dict:
+    """Run the agent behind API key, cache, rate limit, daily budget and concurrency limits."""
+    guard.check_api_key(request)
+    key = _cache_key(kwargs)
+    cached = guard.cache.get(key)
+    if cached is not None:  # free: no LLM/search call, does not count against limits
+        return {**cached, "cached": True}
+
+    with guard.admit(guard.client_id(request)):
+        result = get_orchestrator().run(**kwargs)
+
+    if "error" not in result:
+        guard.budget.record_tokens(result.get("metrics", {}).get("total_tokens", 0))
+        s = get_settings()
+        guard.cache.set(key, result, s.result_cache_ttl_s, s.result_cache_size)
+    return result
+
+
+def _internal_error(what: str, exc: Exception) -> HTTPException:
+    """Log details server-side; never leak exception text (may contain provider/internal info)."""
+    logger.exception("%s failed", what)
+    return HTTPException(status_code=500, detail=f"{what} failed due to an internal error")
+
+
+# Reports are served only through /reports/view and /reports/pdf (validated names,
+# sanitized HTML, CSP); the raw reports directory is intentionally NOT mounted.
 
 # =========================================
 # HELPER FUNCTIONS
 # =========================================
 
 def convert_markdown_to_html(markdown_content: str, title: str = "Report") -> str:
-    """
-    Convert markdown content to a styled HTML document.
-
-    Takes raw markdown text and converts it to a complete HTML document
-    with professional styling, including support for code blocks, tables,
-    and other markdown features.
-
-    Args:
-        markdown_content: Raw markdown text to convert
-        title: Title for the HTML document (used in <title> tag)
-
-    Returns:
-        str: Complete HTML document with styling
-
-    Example:
-        >>> html = convert_markdown_to_html("# Hello\\nWorld", "My Report")
-        >>> assert "<!DOCTYPE html>" in html
-        >>> assert "<h1>Hello</h1>" in html
-    """
-    # Convert markdown to HTML with extensions
-    html_content = markdown.markdown(
-        markdown_content,
-        extensions=['fenced_code', 'tables', 'toc']
-    )
-
-    # Wrap in clean HTML template with professional styling
-    wrapped_html = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{title}</title>
-    <style>
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 20px;
-            line-height: 1.6;
-            color: #333;
-        }}
-        h1, h2, h3, h4, h5, h6 {{
-            margin-top: 1.5em;
-            margin-bottom: 0.5em;
-            color: #2c3e50;
-        }}
-        h1 {{
-            border-bottom: 2px solid #3498db;
-            padding-bottom: 0.3em;
-        }}
-        code {{
-            background-color: #f4f4f4;
-            padding: 2px 6px;
-            border-radius: 3px;
-            font-family: 'Courier New', Courier, monospace;
-        }}
-        pre {{
-            background-color: #f4f4f4;
-            padding: 15px;
-            border-radius: 5px;
-            overflow-x: auto;
-        }}
-        pre code {{
-            background-color: transparent;
-            padding: 0;
-        }}
-        table {{
-            border-collapse: collapse;
-            width: 100%;
-            margin: 1em 0;
-        }}
-        th, td {{
-            border: 1px solid #ddd;
-            padding: 12px;
-            text-align: left;
-        }}
-        th {{
-            background-color: #3498db;
-            color: white;
-        }}
-        tr:nth-child(even) {{
-            background-color: #f9f9f9;
-        }}
-        a {{
-            color: #3498db;
-            text-decoration: none;
-        }}
-        a:hover {{
-            text-decoration: underline;
-        }}
-        blockquote {{
-            border-left: 4px solid #3498db;
-            padding-left: 15px;
-            color: #666;
-            margin: 1em 0;
-        }}
-    </style>
-</head>
-<body>
-    {html_content}
-</body>
-</html>"""
-
-    return wrapped_html
+    """Render Markdown as a complete, sanitized HTML document (see src.core.html_utils)."""
+    return render_report_html(markdown_content, title)
 
 
 # =========================================
 # REQUEST MODELS
 # =========================================
 
+Depth = Literal["short", "detailed"]
+
+
 class OverviewRequest(BaseModel):
     """Request model for overview research."""
-    topic: str
-    depth: str = "short"
+    topic: str = Field(max_length=200)
+    depth: Depth = "short"
 
 
 class CompareRequest(BaseModel):
     """Request model for comparative research."""
-    item_a: str
-    item_b: str
-    depth: str = "short"
+    item_a: str = Field(max_length=200)
+    item_b: str = Field(max_length=200)
+    depth: Depth = "short"
 
 
 class CustomRequest(BaseModel):
     """Request model for custom research with automatic mode detection."""
-    query: str
-    depth: str = "short"
+    query: str = Field(max_length=400)
+    depth: Depth = "short"
 
 
 # =========================================
@@ -199,7 +162,7 @@ async def health_check():
 
 
 @app.post("/research/overview")
-async def research_overview(req: OverviewRequest):
+def research_overview(req: OverviewRequest, request: Request):
     """
     Perform overview research on a single topic.
 
@@ -221,7 +184,7 @@ async def research_overview(req: OverviewRequest):
             )
 
         # Call orchestrator
-        result = orc.run(
+        result = run_guarded(request,
             mode="overview",
             topic=req.topic,
             depth=req.depth
@@ -239,14 +202,11 @@ async def research_overview(req: OverviewRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Overview research failed: {str(e)}"
-        )
+        raise _internal_error("Overview research", e)
 
 
 @app.post("/research/compare")
-async def research_compare(req: CompareRequest):
+def research_compare(req: CompareRequest, request: Request):
     """
     Perform comparative research between two items.
 
@@ -274,7 +234,7 @@ async def research_compare(req: CompareRequest):
             )
 
         # Call orchestrator
-        result = orc.run(
+        result = run_guarded(request,
             mode="compare",
             item_a=req.item_a,
             item_b=req.item_b,
@@ -293,14 +253,11 @@ async def research_compare(req: CompareRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Comparison research failed: {str(e)}"
-        )
+        raise _internal_error("Comparison research", e)
 
 
 @app.post("/research/custom")
-async def research_custom(req: CustomRequest):
+def research_custom(req: CustomRequest, request: Request):
     """
     Perform custom research with automatic mode detection.
 
@@ -328,10 +285,10 @@ async def research_custom(req: CustomRequest):
         depth = req.depth
 
         # Detect mode based on query content
-        if " vs " in query.lower():
+        if re.search(r"\s+vs\.?\s+", query, flags=re.I):
             # COMPARE MODE
-            # Split query by " vs " (case insensitive)
-            parts = query.lower().split(" vs ")
+            # Split on "vs" (case insensitive); item names keep their original casing
+            parts = re.split(r"\s+vs\.?\s+", query, flags=re.I)
 
             if len(parts) != 2:
                 raise HTTPException(
@@ -350,7 +307,7 @@ async def research_custom(req: CustomRequest):
                 )
 
             # Call orchestrator in compare mode
-            result = orc.run(
+            result = run_guarded(request,
                 mode="compare",
                 item_a=item_a,
                 item_b=item_b,
@@ -362,7 +319,7 @@ async def research_custom(req: CustomRequest):
             topic = query
 
             # Call orchestrator in overview mode
-            result = orc.run(
+            result = run_guarded(request,
                 mode="overview",
                 topic=topic,
                 depth=depth
@@ -380,10 +337,7 @@ async def research_custom(req: CustomRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Custom research failed: {str(e)}"
-        )
+        raise _internal_error("Custom research", e)
 
 
 @app.get("/reports/pdf/{filename}")
@@ -436,7 +390,7 @@ async def download_pdf(filename: str):
 
 
 @app.get("/reports/view/{filename}")
-async def view_report(filename: str, format: str = Query("json", regex="^(html|json)$")):
+async def view_report(filename: str, format: str = Query("json", pattern="^(html|json)$")):
     """
     View a Markdown report as HTML or JSON.
 
@@ -493,7 +447,11 @@ async def view_report(filename: str, format: str = Query("json", regex="^(html|j
 
         # Return based on requested format
         if format == "html":
-            return Response(content=wrapped_html, media_type="text/html")
+            return Response(
+                content=wrapped_html,
+                media_type="text/html",
+                headers={"Content-Security-Policy": REPORT_CSP},
+            )
         else:
             # Default: JSON format
             return {
@@ -502,10 +460,7 @@ async def view_report(filename: str, format: str = Query("json", regex="^(html|j
             }
 
     except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to process markdown file: {str(e)}"
-        )
+        raise _internal_error("Report rendering", e)
 
 
 # =========================================

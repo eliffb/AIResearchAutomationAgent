@@ -1,11 +1,11 @@
-fastapi
-uvicorn
-requests
-pydantic
-python-dotenv
-pandas
-google-generativeai
-pydantic-settings
-markdown2
-pdfkit
-markdown
+# Runtime dependencies only (used by the Docker image and Railway).
+fastapi>=0.165,<1
+uvicorn>=0.40,<1
+pydantic>=2.8,<3
+pydantic-settings>=2.4,<3
+requests>=2.32,<3
+google-genai>=1.0,<4
+langgraph>=1.0,<2
+markdown>=3.6,<4
+nh3>=0.3,<1
+pdfkit>=1.0,<2

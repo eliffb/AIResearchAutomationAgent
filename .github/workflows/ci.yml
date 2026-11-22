@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check src tests eval
+
+      # No API keys needed: LLM and search are faked, guardrail regression
+      # tests run on the offline dataset in eval/guardrail_dataset.json.
+      - name: Unit + regression tests (with coverage)
+        run: pytest --cov=src --cov-report=term --cov-report=xml --junitxml=test-results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            test-results.xml
+            coverage.xml
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      # Static analysis of our own code: fails on any finding.
+      - name: bandit (static security analysis)
+        run: bandit -r src eval -q
+
+      # Known vulnerabilities in runtime dependencies. pdfkit 1.0.0 (PYSEC-2026-2860:
+      # JS execution / local file read in from_string) has no fixed release; it is
+      # mitigated in src/pdf/pdf_generator.py (sanitized HTML, JS and local-file
+      # access disabled) and covered by tests/unit/test_security_html.py.
+      - name: pip-audit (dependency vulnerabilities)
+        run: pip-audit -r requirements.txt --ignore-vuln PYSEC-2026-2860
