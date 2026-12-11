@@ -5,6 +5,9 @@ import statistics
 from typing import Optional, Sequence
 
 
+MIN_QUESTIONS = 5
+
+
 def bootstrap_ci(
     values: Sequence[float], n_boot: int = 2000, seed: int = 0, alpha: float = 0.05
 ) -> Optional[tuple[float, float, float]]:
@@ -12,9 +15,10 @@ def bootstrap_ci(
 
     Pass one value per QUESTION (already averaged over repeats): resampling questions
     is what tells you how far the result depends on which questions were asked.
-    Deterministic (seeded). None for fewer than 2 values: no interval is honest there.
+    Deterministic (seeded). None for fewer than MIN_QUESTIONS values: with 2 or 3 questions
+    a bootstrap interval looks precise and means nothing.
     """
-    if len(values) < 2:
+    if len(values) < MIN_QUESTIONS:
         return None
     rng = random.Random(seed)
     n = len(values)

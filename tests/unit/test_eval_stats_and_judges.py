@@ -19,7 +19,7 @@ def test_bootstrap_ci_brackets_the_mean_and_is_deterministic():
     mean, low, high = bootstrap_ci(values)
     assert low <= mean <= high and 0.7 <= low and high <= 1.0
     assert bootstrap_ci(values) == (mean, low, high)  # seeded
-    assert bootstrap_ci([0.5]) is None  # one question: no honest interval
+    assert bootstrap_ci([0.5]) is None and bootstrap_ci([0.5, 0.6, 0.7, 0.8]) is None  # too few questions
 
 
 def test_kappa_corrects_for_chance():
@@ -108,7 +108,7 @@ def test_independent_judge_is_compared_claim_by_claim():
 def test_repeats_give_intervals_and_markdown(monkeypatch):
     import eval.agent_eval as ae
 
-    questions = [dict(QUESTION, id=f"q{i}") for i in range(3)]
+    questions = [dict(QUESTION, id=f"q{i}") for i in range(5)]
     monkeypatch.setattr(ae, "load_dataset", lambda: questions)
     monkeypatch.setattr(ae, "Orchestrator", lambda: Orchestrator(llm_client=FakeLLM(), tools=make_registry()))
     monkeypatch.setattr(ae, "CACHE_DIR", ae.CACHE_DIR.parent / ".cache-test-repeats")
@@ -116,8 +116,8 @@ def test_repeats_give_intervals_and_markdown(monkeypatch):
     result = run_agent_eval(judge="none", use_cache=False, sleep_s=0, repeats=2)
     s = result["summary"]
 
-    assert (s["questions"], s["runs"], s["repeats"], s["runs_planned"]) == (3, 6, 2, 6)
-    assert [r["repeat"] for r in result["rows"]] == [0, 0, 0, 1, 1, 1]  # complete passes first
+    assert (s["questions"], s["runs"], s["repeats"], s["runs_planned"]) == (5, 10, 2, 10)
+    assert [r["repeat"] for r in result["rows"]] == [0] * 5 + [1] * 5  # complete passes first
     assert s["intervals"]["citation_rate"]["low"] <= s["avg_citation_rate"] <= s["intervals"]["citation_rate"]["high"]
     text = render_markdown({"agent": result, "model": "m", "planner": "llm"})
-    assert "3 x 2 = 6 runs" in text and "95% CI" in text
+    assert "5 x 2 = 10 runs" in text and "95% CI" in text
