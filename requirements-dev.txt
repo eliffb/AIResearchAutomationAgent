@@ -15,3 +15,6 @@ pip-audit>=2.7
 # evaluation: Ragas judge (only used by `python -m eval.run_eval --judge ragas|both`)
 ragas>=0.4,<0.5
 instructor[google-genai]>=1.17
+
+# evaluation: independent Claude judge (only used by `python -m eval.run_eval --indep-judge claude-sonnet-5-5`)
+anthropic>=0.50

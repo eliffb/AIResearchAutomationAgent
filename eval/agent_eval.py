@@ -20,7 +20,9 @@ import time
 from pathlib import Path
 from typing import Optional, Union
 
+from eval.stats import agreement_and_kappa, bootstrap_ci, sd_within
 from src.core.config import get_settings
+from src.core.json_utils import parse_json_response
 from src.core.orchestrator import Orchestrator
 
 DATASET = Path(__file__).parent / "dataset.jsonl"
@@ -58,8 +60,11 @@ def _claims(analysis: dict) -> list[dict]:
     return found
 
 
-def judge_faithfulness(llm, claims: list[dict], sources: dict[int, str]) -> Optional[float]:
-    """One judge call per question: is each claim supported by the sources it cites?"""
+def judge_claims(llm, claims: list[dict], sources: dict[int, str]) -> Optional[list[bool]]:
+    """One judge call per question: for each claim, is it supported by the sources it cites?
+
+    Returns one verdict per claim (a claim the judge did not answer counts as unsupported).
+    """
     if not claims:
         return None
     items = [
@@ -72,9 +77,15 @@ def judge_faithfulness(llm, claims: list[dict], sources: dict[int, str]) -> Opti
         'Reply with JSON only: {"verdicts": [{"i": 0, "supported": true}, ...]} covering every i.\n\n'
         + json.dumps(items, ensure_ascii=False)
     )
-    verdicts = json.loads(llm.generate(prompt, json_mode=True)).get("verdicts", [])
-    supported = sum(1 for v in verdicts if v.get("supported") is True)
-    return supported / len(claims)
+    verdicts = parse_json_response(llm.generate(prompt, json_mode=True)).get("verdicts", [])
+    said = {v.get("i"): v.get("supported") is True for v in verdicts}
+    return [said.get(i, False) for i in range(len(claims))]
+
+
+def judge_faithfulness(llm, claims: list[dict], sources: dict[int, str]) -> Optional[float]:
+    """Share of claims the judge found supported (hallucination rate = 1 - this)."""
+    verdicts = judge_claims(llm, claims, sources)
+    return None if verdicts is None else sum(verdicts) / len(verdicts)
 
 
 def _analysis_text(analysis: dict) -> str:
@@ -99,8 +110,13 @@ def _question_text(q: dict) -> str:
     return q["topic"] if q["mode"] == "overview" else f"Compare {q['item_a']} and {q['item_b']}"
 
 
-def evaluate_question(orc: Orchestrator, q: dict, judge: Union[str, bool] = "own", ragas=None) -> dict:
-    """judge: "own" | "ragas" | "both" | "none" (bool accepted: True="own", False="none")."""
+def evaluate_question(
+    orc: Orchestrator, q: dict, judge: Union[str, bool] = "own", ragas=None, indep=None
+) -> dict:
+    """judge: "own" | "ragas" | "both" | "none" (bool accepted: True="own", False="none").
+
+    ``indep``: optional second judge from ANOTHER model family (e.g. AnthropicJudge). It
+    reads the same claims and sources; the two judges' verdicts are compared per claim."""
     judge = {True: "own", False: "none"}.get(judge, judge)
     start = time.perf_counter()
     state, tracker = orc.run_state(
@@ -121,6 +137,7 @@ def evaluate_question(orc: Orchestrator, q: dict, judge: Union[str, bool] = "own
         fact_coverage=round(coverage, 3),
         task_success=coverage >= SUCCESS_THRESHOLD,
         citation_rate=analysis["validation"]["citation_rate"],
+        quote_support_rate=analysis["validation"].get("quote_support_rate"),
         tool_calls=len(state.get("tool_trace", [])),
         used_fallback=any(t.get("fallback") for t in state.get("tool_trace", [])),
     )
@@ -130,11 +147,21 @@ def evaluate_question(orc: Orchestrator, q: dict, judge: Union[str, bool] = "own
         flat = results.get("results") or (results.get("item_a", []) + results.get("item_b", []))
         by_url = {r["url"]: r.get("snippet", "") for r in flat}
         snippets = {s["id"]: by_url.get(s["url"], "") for s in analysis["sources"]}
+        claims = _claims(analysis)
         if judge in ("own", "both"):
             try:
-                row["faithfulness"] = judge_faithfulness(orc.llm_client, _claims(analysis), snippets)
+                own = judge_claims(orc.llm_client, claims, snippets)
+                row["own_verdicts"] = own
+                row["faithfulness"] = None if own is None else sum(own) / len(own)
             except Exception as e:  # judge failure must not invalidate the run
                 row["judge_error"] = str(e)
+        if indep is not None:
+            try:
+                other = judge_claims(indep, claims, snippets)
+                row["indep_verdicts"] = other
+                row["indep_faithfulness"] = None if other is None else sum(other) / len(other)
+            except Exception as e:
+                row["indep_judge_error"] = f"{type(e).__name__}: {e}"
         if judge in ("ragas", "both") and ragas is not None:
             scores = ragas.score(_question_text(q), _analysis_text(analysis), [t for t in snippets.values() if t])
             row.update({f"ragas_{k}": v for k, v in scores.items()})
@@ -165,6 +192,26 @@ def _pct(values: list[float], p: float) -> float:
     return ordered[min(len(ordered) - 1, int(round((p / 100) * (len(ordered) - 1))))]
 
 
+def _per_question(rows: list[dict], key: str) -> list[float]:
+    """One value per question: the mean over its repeats (rows lacking the metric skipped)."""
+    groups: dict[str, list[float]] = {}
+    for r in rows:
+        value = r.get(key)
+        if r.get("completed") and value is not None:
+            groups.setdefault(r["id"], []).append(float(value))
+    return [statistics.fmean(v) for v in groups.values()]
+
+
+def _interval(rows: list[dict], key: str) -> Optional[dict]:
+    """Mean and 95% bootstrap interval over questions (see eval.stats.bootstrap_ci)."""
+    ci = bootstrap_ci(_per_question(rows, key))
+    return None if ci is None else {"mean": round(ci[0], 4), "low": round(ci[1], 4), "high": round(ci[2], 4)}
+
+
+def _task_flag(r: dict) -> Optional[float]:
+    return None if r.get("task_success") is None else float(r["task_success"])
+
+
 def aggregate(rows: list[dict]) -> dict:
     n = len(rows)
     done = [r for r in rows if r["completed"]]
@@ -177,8 +224,41 @@ def aggregate(rows: list[dict]) -> dict:
     # None = model price unknown for that run; never average it in as $0.
     costs = [r["metrics"]["estimated_cost_usd"] for r in rows]
     cost_known = bool(costs) and all(c is not None for c in costs)
+    ids = {r["id"] for r in rows}
+    indep = [r for r in done if r.get("indep_verdicts") and r.get("own_verdicts")
+             and len(r["indep_verdicts"]) == len(r["own_verdicts"])]
+    own_all = [v for r in indep for v in r["own_verdicts"]]
+    indep_all = [v for r in indep for v in r["indep_verdicts"]]
+    agree = agreement_and_kappa(own_all, indep_all)
+    indep_faith = [r["indep_faithfulness"] for r in done if r.get("indep_faithfulness") is not None]
+    quote = [r["quote_support_rate"] for r in done if r.get("quote_support_rate") is not None]
+    by_id: dict[str, list[float]] = {}
+    for r in done:
+        by_id.setdefault(r["id"], []).append(r["fact_coverage"])
+    task_rows = [dict(r, _task=_task_flag(r)) for r in rows]
     return {
-        "questions": n,
+        "questions": len(ids),
+        "runs": n,
+        "repeats": round(n / len(ids), 2) if ids else 0,
+        "intervals": {  # 95% bootstrap over questions; None with fewer than 2 questions
+            "fact_coverage": _interval(rows, "fact_coverage"),
+            "citation_rate": _interval(rows, "citation_rate"),
+            "faithfulness": _interval(rows, "faithfulness"),
+            "quote_support_rate": _interval(rows, "quote_support_rate"),
+            "ragas_faithfulness": _interval(rows, "ragas_faithfulness"),
+            "indep_faithfulness": _interval(rows, "indep_faithfulness"),
+            "task_success": _interval(task_rows, "_task"),
+        },
+        "fact_coverage_sd_across_repeats": (
+            round(sd, 3) if (sd := sd_within(list(by_id.values()))) is not None else None
+        ),
+        "avg_quote_support": round(statistics.mean(quote), 3) if quote else None,
+        "indep_faithfulness": round(statistics.mean(indep_faith), 3) if indep_faith else None,
+        "indep_hallucination_rate": round(1 - statistics.mean(indep_faith), 3) if indep_faith else None,
+        "judge_claims_compared": len(own_all),
+        "judge_agreement": round(agree[0], 3) if agree else None,
+        "judge_kappa": round(agree[1], 3) if agree and agree[1] is not None else None,
+        "indep_judge_errors": sum(1 for r in done if r.get("indep_judge_error")),
         "completed_rate": round(len(done) / n, 3) if n else 0,
         "task_success_rate": round(sum(1 for r in done if r.get("task_success")) / n, 3) if n else 0,
         "tasks_passed": sum(1 for r in done if r.get("task_success")),
@@ -204,10 +284,14 @@ def aggregate(rows: list[dict]) -> dict:
 
 def run_agent_eval(
     limit: Optional[int] = None, judge: str = "own", use_cache: bool = True, sleep_s: float = 4.0,
-    max_tokens: Optional[int] = None,
+    max_tokens: Optional[int] = None, repeats: int = 1, indep_judge=None,
 ) -> dict:
     """judge: "own" (built-in LLM judge), "ragas", "both" or "none".
 
+    ``repeats``: run every question this many times (search results differ between runs,
+    so one run per question hides how unstable a score is). Passes are done one after the
+    other, so a stop in the middle still leaves complete passes.
+    ``indep_judge``: a second judge from another model family, scoring the same claims.
     ``max_tokens`` is a spending guard: once the tokens used by uncached questions
     (agent + judges) reach it, the run stops and the result is marked ``stopped_early``."""
     questions = load_dataset()[: limit or None]
@@ -219,24 +303,28 @@ def run_agent_eval(
         ragas = RagasJudge.from_settings()
     # Cached rows are only valid for the same planner mode and judge setup.
     s = get_settings()
-    variant = f"model={s.gemini_model}|planner={s.planner_use_llm}|verify={s.verify_claims}|judge={judge}"
+    variant = (
+        f"model={s.gemini_model}|planner={s.planner_use_llm}|verify={s.verify_claims}|judge={judge}"
+        f"|quote={s.quote_policy}|indep={getattr(indep_judge, 'model_name', None)}"
+    )
     CACHE_DIR.mkdir(exist_ok=True)
     rows = []
     spent = 0
     stopped_early = False
-    for i, q in enumerate(questions, 1):
+    plan = [(q, r) for r in range(max(1, repeats)) for q in questions]
+    for i, (q, rep) in enumerate(plan, 1):
         if max_tokens is not None and spent >= max_tokens:
-            print(f"Token budget reached ({spent} >= {max_tokens}); stopping after {i - 1} questions.")
+            print(f"Token budget reached ({spent} >= {max_tokens}); stopping after {i - 1} runs.")
             stopped_early = True
             break
-        cache = _cache_key(q, variant)
+        cache = _cache_key(q, f"{variant}|repeat={rep}")
         if use_cache and cache.exists():
             row = json.loads(cache.read_text(encoding="utf-8"))
-            print(f"[{i}/{len(questions)}] {q['id']} (cached)")
+            print(f"[{i}/{len(plan)}] {q['id']} #{rep + 1} (cached)")
         else:
-            print(f"[{i}/{len(questions)}] {q['id']} ...")
+            print(f"[{i}/{len(plan)}] {q['id']} #{rep + 1} ...")
             try:
-                row = evaluate_question(orc, q, judge, ragas)
+                row = evaluate_question(orc, q, judge, ragas, indep=indep_judge)
             except Exception as e:
                 row = {"id": q["id"], "mode": q["mode"], "completed": False,
                        "error": f"{type(e).__name__}: {e}", "stage": "exception",
@@ -244,9 +332,11 @@ def run_agent_eval(
                 if is_billing_error(e):
                     # Out of credits / quota: every further call would fail and still hit the API.
                     print(f"Stopping: billing or quota error from the API ({str(e)[:120]})")
+                    row["repeat"] = rep
                     rows.append(row)
                     stopped_early = True
                     break
+            row["repeat"] = rep
             spent += row.get("metrics", {}).get("total_tokens", 0) + row.get("judge_tokens", 0)
             if row.get("completed"):  # never cache failures (often transient rate limits)
                 cache.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
@@ -258,4 +348,12 @@ def run_agent_eval(
     summary["tokens_spent"] = spent
     summary["stopped_early"] = stopped_early
     summary["questions_planned"] = len(questions)
+    summary["runs_planned"] = len(plan)
+    if indep_judge is not None:
+        summary["indep_judge"] = {
+            "model": indep_judge.model_name,
+            "served_by": sorted(getattr(indep_judge, "served_by", [])),
+            "tokens": getattr(indep_judge, "total_tokens", None),
+            "cost_usd": getattr(indep_judge, "cost_usd", None),
+        }
     return {"summary": summary, "rows": rows}

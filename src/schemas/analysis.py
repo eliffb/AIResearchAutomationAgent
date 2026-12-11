@@ -9,7 +9,9 @@ unsupported statement presented as sourced.
 
 from __future__ import annotations
 
-from typing import Iterable, TypeVar
+import re
+import unicodedata
+from typing import Iterable, Optional, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +31,11 @@ class Claim(BaseModel):
 
     text: str = Field(min_length=1)
     source_ids: list[int] = Field(default_factory=list)
+    # A passage the model says it copied word for word from a cited source. It is
+    # checked mechanically (see check_quotes), so a claim can be traced to real text.
+    quote: str = ""
+    # Result of that check: True/False, None while unchecked.
+    quote_ok: Optional[bool] = None
 
 
 class OverviewAnalysis(BaseModel):
@@ -69,6 +76,17 @@ class ValidationReport(BaseModel):
     claims_dropped_unsupported: int = 0
     sentences_verified: int = 0  # summary/overview sentences checked against all sources
     sentences_dropped_unsupported: int = 0
+    # Quote grounding (deterministic: the quote must occur in a cited source's text)
+    quote_policy: str = "off"  # "off" | "report" | "drop"
+    quotes_checked: int = 0
+    quotes_verified: int = 0
+    quotes_missing: int = 0  # claims that came without any quote
+    claims_dropped_bad_quote: int = 0
+
+    @property
+    def quote_support_rate(self) -> Optional[float]:
+        """Share of checked claims whose quote was found verbatim in a cited source."""
+        return self.quotes_verified / self.quotes_checked if self.quotes_checked else None
 
     @property
     def citation_rate(self) -> float:
@@ -92,7 +110,7 @@ def _clean_claims(
             report.claims_dropped_no_source += 1
             continue
         report.claims_kept += 1
-        kept.append(Claim(text=claim.text.strip(), source_ids=good))
+        kept.append(claim.model_copy(update={"text": claim.text.strip(), "source_ids": good}))
     return kept
 
 
@@ -144,3 +162,63 @@ def render_claim(claim: Claim) -> str:
     """Render a claim as text with trailing citation markers, e.g. ``... [1][3]``."""
     marks = "".join(f"[{i}]" for i in claim.source_ids)
     return f"{claim.text} {marks}".strip()
+
+
+# --------------------------------------------------------------- quote grounding
+
+_QUOTE_MARKS = dict.fromkeys(map(ord, "\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f`\u00b4"), "'")
+_ELLIPSIS = re.compile(r"\u2026|\.{3}")
+MIN_FRAGMENT_CHARS = 12  # shorter pieces match by chance and prove nothing
+
+
+def _norm(text: str) -> str:
+    """Compare text, not typography: Unicode compatibility form, case, quotes, spaces."""
+    text = unicodedata.normalize("NFKC", text).casefold().translate(_QUOTE_MARKS)
+    return re.sub(r"\s+", " ", text).strip(" \"'")
+
+
+def quote_in_source(quote: str, source_texts: Iterable[str]) -> bool:
+    """True if every piece of ``quote`` (split at "...") occurs in one same source text.
+
+    The pieces must be at least MIN_FRAGMENT_CHARS long, so a quote that is only
+    "the", or only dots, is never accepted.
+    """
+    pieces = [_norm(p) for p in _ELLIPSIS.split(quote)]
+    pieces = [p for p in pieces if p]
+    if not pieces or any(len(p) < MIN_FRAGMENT_CHARS for p in pieces):
+        return False
+    return any(all(p in _norm(text) for p in pieces) for text in source_texts)
+
+
+def check_quotes(
+    analysis: M, sources: Iterable[Source], report: ValidationReport, policy: str = "report"
+) -> M:
+    """Mark every claim with ``quote_ok`` by looking its quote up in the cited sources.
+
+    ``policy="drop"`` also removes claims whose quote cannot be found, unless that
+    would remove every claim (a sign the model ignored the instruction rather than
+    that every statement is invented: then nothing is dropped and it is only reported).
+    """
+    texts = {s.id: s.snippet for s in sources}
+    claims = iter_claims(analysis)
+    verdicts = {
+        id(c): quote_in_source(c.quote, [texts.get(i, "") for i in c.source_ids]) for c in claims
+    }
+    report.quote_policy = policy
+    report.quotes_checked = len(claims)
+    report.quotes_verified = sum(verdicts.values())
+    report.quotes_missing = sum(1 for c in claims if not c.quote.strip())
+    drop = policy == "drop" and 0 < report.quotes_verified
+
+    def apply(items: list[Claim]) -> list[Claim]:
+        out = []
+        for c in items:
+            ok = verdicts[id(c)]
+            if drop and not ok:
+                report.claims_dropped_bad_quote += 1
+                report.claims_kept = max(0, report.claims_kept - 1)
+                continue
+            out.append(c.model_copy(update={"quote_ok": ok}))
+        return out
+
+    return _walk_claim_lists(analysis, apply)  # type: ignore[return-value]

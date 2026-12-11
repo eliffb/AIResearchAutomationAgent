@@ -1,0 +1,46 @@
+"""Small statistics helpers for the eval harness (no numpy needed)."""
+
+import random
+import statistics
+from typing import Optional, Sequence
+
+
+def bootstrap_ci(
+    values: Sequence[float], n_boot: int = 2000, seed: int = 0, alpha: float = 0.05
+) -> Optional[tuple[float, float, float]]:
+    """(mean, low, high): percentile bootstrap over the items of ``values``.
+
+    Pass one value per QUESTION (already averaged over repeats): resampling questions
+    is what tells you how far the result depends on which questions were asked.
+    Deterministic (seeded). None for fewer than 2 values: no interval is honest there.
+    """
+    if len(values) < 2:
+        return None
+    rng = random.Random(seed)
+    n = len(values)
+    means = sorted(statistics.fmean(rng.choices(values, k=n)) for _ in range(n_boot))
+    low = means[int((alpha / 2) * n_boot)]
+    high = means[min(n_boot - 1, int((1 - alpha / 2) * n_boot))]
+    return statistics.fmean(values), low, high
+
+
+def agreement_and_kappa(a: Sequence[bool], b: Sequence[bool]) -> Optional[tuple[float, Optional[float]]]:
+    """(raw agreement, Cohen's kappa) of two judges' verdicts on the same items.
+
+    Kappa corrects agreement for chance; it is None when chance agreement is already 100%
+    (both judges said the same single thing for every item), where it is undefined.
+    """
+    if len(a) != len(b) or not a:
+        return None
+    n = len(a)
+    observed = sum(x == y for x, y in zip(a, b)) / n
+    pa, pb = sum(a) / n, sum(b) / n
+    expected = pa * pb + (1 - pa) * (1 - pb)
+    kappa = None if expected >= 1 else (observed - expected) / (1 - expected)
+    return observed, kappa
+
+
+def sd_within(groups: Sequence[Sequence[float]]) -> Optional[float]:
+    """Mean standard deviation across repeats of the same question (instability)."""
+    sds = [statistics.stdev(g) for g in groups if len(g) >= 2]
+    return statistics.fmean(sds) if sds else None

@@ -24,6 +24,15 @@ def _pct(x) -> str:
     return "n/a" if x is None else f"{x * 100:.1f}%"
 
 
+def _ci(a: dict, key: str, value) -> str:
+    """"96.8%" or "96.8% (95% CI 93.1-99.0%)" when an interval over questions exists."""
+    text = _pct(value)
+    iv = (a.get("intervals") or {}).get(key)
+    if iv and value is not None:
+        text += f" (95% CI {iv['low'] * 100:.1f}-{iv['high'] * 100:.1f}%)"
+    return text
+
+
 def render_markdown(results: dict) -> str:
     lines = [f"_Generated {date.today().isoformat()} by `python -m eval.run_eval`._", ""]
 
@@ -69,19 +78,47 @@ def render_markdown(results: dict) -> str:
             "",
             "| Metric | Result |",
             "|---|---|",
-            f"| Questions | {a['questions']}"
-            + (f" (**stopped early by the token budget**, {a['questions_planned']} planned)" if a.get("stopped_early") else "")
+            f"| Questions x repeats | {a['questions']} x {a.get('repeats', 1):g} = {a.get('runs', a['questions'])} runs"
+            + (
+                f" (**stopped early by the token budget**, {a.get('runs_planned', a['questions_planned'])} planned)"
+                if a.get("stopped_early")
+                else ""
+            )
             + " |",
             f"| Tokens spent (agent + judges) | {a.get('tokens_spent', 'n/a')} |",
             f"| Pipeline completed | {_pct(a['completed_rate'])} |",
-            f"| Task success (≥60% expected facts) | {a['tasks_passed']}/{a['questions']} ({_pct(a['task_success_rate'])}) |",
-            f"| Avg expected-fact coverage | {_pct(a['avg_fact_coverage'])} |",
-            f"| Claims with valid citation | {_pct(a['avg_citation_rate'])} |",
-            f"| Faithfulness (LLM judge) | {_pct(a['avg_faithfulness'])} |",
-            f"| Hallucination rate (1 − faithfulness) | {_pct(a['hallucination_rate'])} |",
+            f"| Task success (≥60% expected facts) | {a['tasks_passed']}/{a.get('runs', a['questions'])} runs "
+            f"({_ci(a, 'task_success', a['task_success_rate'])}) |",
+            f"| Avg expected-fact coverage | {_ci(a, 'fact_coverage', a['avg_fact_coverage'])} |",
+            *(
+                [f"| Fact coverage, spread across repeats (mean SD) | {_pct(a['fact_coverage_sd_across_repeats'])} |"]
+                if a.get("fact_coverage_sd_across_repeats") is not None
+                else []
+            ),
+            f"| Claims with valid citation | {_ci(a, 'citation_rate', a['avg_citation_rate'])} |",
+            *(
+                [f"| Claims with a verbatim quote in a cited source | {_ci(a, 'quote_support_rate', a['avg_quote_support'])} |"]
+                if a.get("avg_quote_support") is not None
+                else []
+            ),
+            f"| Faithfulness, judge 1 (Gemini, generator's family) | {_ci(a, 'faithfulness', a['avg_faithfulness'])} |",
+            f"| Hallucination rate (1 − faithfulness, judge 1) | {_pct(a['hallucination_rate'])} |",
             *(
                 [
-                    f"| Ragas faithfulness | {_pct(a['ragas_faithfulness'])} (hallucination {_pct(a['ragas_hallucination_rate'])}) |",
+                    f"| Faithfulness, independent judge ({a.get('indep_judge', {}).get('model', 'other family')}) | "
+                    f"{_ci(a, 'indep_faithfulness', a['indep_faithfulness'])} |",
+                    f"| Hallucination rate (1 − faithfulness, independent judge) | {_pct(a['indep_hallucination_rate'])} |",
+                    f"| Judge agreement, {a['judge_claims_compared']} claims (raw / Cohen's kappa) | {_pct(a['judge_agreement'])} / "
+                    + ("n/a" if a.get("judge_kappa") is None else f"{a['judge_kappa']:.2f}")
+                    + " |",
+                ]
+                if a.get("indep_faithfulness") is not None
+                else []
+            ),
+            *(
+                [
+                    f"| Ragas faithfulness | {_ci(a, 'ragas_faithfulness', a['ragas_faithfulness'])} "
+                    f"(hallucination {_pct(a['ragas_hallucination_rate'])}) |",
                     f"| Ragas answer relevancy | {_pct(a['ragas_answer_relevancy'])} |",
                 ]
                 if a.get("ragas_faithfulness") is not None
@@ -118,12 +155,23 @@ def main() -> None:
     parser.add_argument("--planner", choices=["llm", "template"], default=None,
                         help="override PLANNER_USE_LLM (for A/B runs; use --no-cache and --label)")
     parser.add_argument("--label", default="latest", help="output name: eval/results/<label>.json|md")
+    parser.add_argument("--repeats", type=int, default=1,
+                        help="run every question N times; scores get 95%% intervals and a spread across repeats")
+    parser.add_argument("--indep-judge", default=None, metavar="CLAUDE_MODEL",
+                        help="second faithfulness judge from another model family, e.g. claude-sonnet-5-5 "
+                             "(needs ANTHROPIC_API_KEY or `ant auth login`)")
+    parser.add_argument("--quote-policy", choices=["off", "report", "drop"], default=None,
+                        help="override QUOTE_POLICY (for A/B runs; use --no-cache and --label)")
     parser.add_argument("--max-tokens", type=int, default=600_000,
                         help="spending guard: stop the agent suite after this many tokens (agent + judges)")
     args = parser.parse_args()
 
     if args.planner:
         os.environ["PLANNER_USE_LLM"] = "true" if args.planner == "llm" else "false"
+        get_settings.cache_clear()
+
+    if args.quote_policy:
+        os.environ["QUOTE_POLICY"] = args.quote_policy
         get_settings.cache_clear()
 
     results: dict = {
@@ -139,10 +187,16 @@ def main() -> None:
     if args.suite in ("agent", "all"):
         from eval.agent_eval import run_agent_eval
 
+        indep = None
+        if args.indep_judge:
+            from src.core.anthropic_client import AnthropicJudge
+
+            indep = AnthropicJudge(args.indep_judge)
         results["agent"] = run_agent_eval(
             limit=args.limit, judge=args.judge, use_cache=not args.no_cache, sleep_s=args.sleep,
-            max_tokens=args.max_tokens,
+            max_tokens=args.max_tokens, repeats=args.repeats, indep_judge=indep,
         )
+        results["quote_policy"] = get_settings().quote_policy
 
     RESULTS_DIR.mkdir(exist_ok=True)
     (RESULTS_DIR / f"{args.label}.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")

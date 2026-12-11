@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     # Second LLM pass that drops claims their cited sources do not support (+1 call per run)
     verify_claims: bool = True
 
+    # Quote grounding: the model gives each claim a verbatim quote of a cited source and
+    # the code checks that it really occurs there. "off" | "report" (measure only) | "drop"
+    quote_policy: str = "report"
+
+    # Second prompt-injection layer: an LLM reads search snippets the regexes passed
+    # (+1 small call per search). Measured by `python -m eval.run_eval --suite injection-llm`.
+    injection_llm_check: bool = False
+
     # LLM-generated research plan (one extra ~500-token call; falls back to templates)
     planner_use_llm: bool = True
 
