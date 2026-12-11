@@ -1,34 +1,45 @@
 # AI Research Automation Agent
 
-[![CI](https://github.com/elifbarlik/AIResearchAutomationAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/elifbarlik/AIResearchAutomationAgent/actions/workflows/ci.yml)
+[![CI](https://github.com/eliffb/AIResearchAutomationAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/eliffb/AIResearchAutomationAgent/actions/workflows/ci.yml)
 
 A research agent: give it a topic or two technologies to compare. Gemini plans the research and **chooses its own tools** (web search, page fetch, calculator); every claim must **cite numbered sources** and is **verified against the cited text**; untrusted web content goes through **guardrails**; the result is a sanitized Markdown / HTML / PDF report. Every run reports tokens, cost and latency. Runs locally (FastAPI + a small web UI).
 
+**Live demo: <https://research.elifbarlik.dev>** (UI in Turkish; four saved sample reports always work, live runs are limited to a few per visitor per day to keep API spend bounded).
+
 ## Results
 
-Live evaluation: 21 questions (12 overview, 6 compare, 3 Turkish), `gemini-3.6-flash` + Tavily, one run, planner on, claim verification on.
+Live evaluation: 21 questions (12 overview, 6 compare, 3 Turkish) × **3 repeats = 63 runs**, `gemini-3.6-flash` + Tavily, planner and claim verification on. Faithfulness is scored by two judges: the generator's own model family and an **independent judge from another vendor** (Claude Sonnet 5.5). Intervals are 95 % cluster-bootstrap over questions (repeats of one question are not independent).
 
-| Metric | Result |
+| Metric | Result (95 % CI) |
 |---|---|
-| Pipeline completed | 21/21 |
-| Task success (≥60 % of expected key facts present) | **21/21** · avg fact coverage **97.2 %** |
-| Claims with a valid source citation | **98.9 %** |
-| Faithfulness, Ragas | **91.8 %** (hallucination 8.2 %) |
-| Faithfulness, built-in LLM judge | 98.7 % (hallucination 1.3 %) |
-| Ragas answer relevancy | 81.2 % |
-| Tokens / cost per run (agent only, judges excluded) | 15.3k tokens · **$0.0167** |
-| Latency per run | p50 31.7 s · p95 67 s (min 11 s, max 72 s) |
+| Pipeline completed | 63/63 |
+| Task success (≥60 % of expected key facts present) | 62/63 runs (98.4 %, CI 95.2–100) |
+| Average fact coverage | 94.1 % (88.2–98.4), mean SD across repeats 5.2 % |
+| Claims with a valid source citation | 98.2 % (96.9–99.4) |
+| Claims with a **verbatim quote** found in a cited source | 93.3 % (90.9–95.7) |
+| Faithfulness, same-family judge (Gemini) | 99.3 % (98.0–100) |
+| **Faithfulness, independent judge (Claude Sonnet 5.5)** | **97.7 % (96.4–98.8)**, i.e. 2.3 % unsupported claims |
+| Judge agreement | 98.0 % raw on 597 claims; Cohen's kappa 0.39 |
+| Tokens / cost per run (agent only) | 15.2k tokens · **$0.017** |
+| Latency per run | p50 18.8 s · p95 29.4 s |
 
-By category: overview 12/12 (coverage 95.1 %, Ragas 89.7 %), compare 6/6 (100 %, 93.9 %), Turkish 3/3 (100 %, 95.6 %). Weakest cases: ov-09 and ov-10 (Ragas 0.80 / 0.73), ov-03 and ov-09 (coverage 0.75 / 0.67).
+How to read this honestly:
+- The same-family judge is optimistic (0.7 % vs 2.3 % unsupported claims). The independent figure is the one to trust.
+- Kappa is low only because about 99 % of claims are supported (the "kappa paradox"); raw agreement is 98 %. The 12 runs with any judge disagreement are in `eval/results/`.
+- The dataset is mine and "expected facts" are keyword matches, which is generous. The first three questions were used while developing the planner, so they are not held out. 21 questions is small: the intervals are wide.
+- The earlier single-run figures (21/21, 97.2 % coverage, 98.9 % citation) were inside this noise; the pipeline also changed (quote grounding), so they are superseded, not compared.
+- Quotes cost about 15 % more tokens per run.
 
-Engineering checks: **188 tests, 92 % coverage** (no API keys needed) · ruff · **bandit 0 findings** · **pip-audit 0 open advisories** (1 documented, mitigated) · all in CI.
+**A/B: what to do with a claim whose quote is not found?** I ran the same 63 runs with `QUOTE_POLICY=drop` (remove such claims) against `report` (keep and measure):
 
-**How far to trust the numbers**
-- The dataset is mine, and "expected facts" are keyword matches, which is generous. One run, no repetitions: question ov-01 scored between 0 % and 100 % coverage across development runs because the search results differ.
-- The first three questions were used while developing the planner and source filter, so they are not held out.
-- The built-in judge and the claim verifier use the same model family and a similar prompt, so 98.7 % is optimistic. **Ragas (91.8 %) is the more independent figure.**
-- Ragas answer relevancy compares the question with questions regenerated from the answer; long structured reports score lower by construction, so treat it as a trend, not an accuracy.
-- No A/B runs (planner or verification off) were done, so no claim is made about their individual effect beyond the observations below.
+| | `report` (default) | `drop` |
+|---|---|---|
+| Task success | 62/63 | 62/63 |
+| Fact coverage | 94.1 % | 95.0 % |
+| Valid citation | 98.2 % | 92.3 % |
+| Independent-judge faithfulness | 97.7 % | 97.3 % |
+
+Dropping did not improve faithfulness (intervals overlap) and lowered the citation rate, so `report` stays the default. Raw files: `eval/results/`.
 
 ## Architecture
 
@@ -63,6 +74,25 @@ Code: `src/graph/` (graph, tool loop) · `src/tools/` · `src/guardrails/` · `s
 | **Thinking level `low`** | Hidden "thinking" tokens are billed as output and dominated latency/cost | `GEMINI_THINKING_LEVEL=low` | Probe on the real planner/analysis prompts: thinking tokens 872 → 0 and 1594 → 0, latency 4.8 → 1.4 s and 8.0 → 1.9 s, JSON still valid. On 3 questions: cost/run $0.039 → $0.015, latency 73 s → 15 s |
 | **Cost / token / latency tracking** | Needed to control spend | Per-run tracker via `contextvars` (thread-safe); price table with `null` for unknown models instead of `$0` | Returned as `metrics` on every response; tests |
 | **Layered injection defence** | Regex alone is weak (below) | Input rules (EN/TR, Unicode/zero-width normalization) · tool-output filtering · `<untrusted_source>` isolation · schema-constrained output · verification · allow-listed tools | Live test: 10 injections that evade the regexes, planted in source snippets with a canary token: **10/10 resisted** |
+
+## Added after the first evaluation
+
+| Change | Why | Evidence |
+|---|---|---|
+| **Quote-level grounding**: each claim carries a verbatim quote; a deterministic check (no LLM) verifies it appears in one cited source | A valid source id does not prove the source says it | 93.3 % of claims have a verbatim quote; weakest questions are listed in `eval/results/` (e.g. a Turkish one at 46 %) |
+| **Independent judge** from another model family + bootstrap intervals + repeats | A model grading its own family is optimistic, and one run hides variance | 0.7 % vs 2.3 % unsupported claims between judges (above) |
+| **Second prompt-injection layer**: an LLM classifier for retrieved snippets (off by default, `INJECTION_LLM_CHECK`), fail-open | Regexes miss paraphrased attacks | Table below |
+
+LLM injection layer vs the regex layer (`gemini-3.6-flash`; `python -m eval.run_eval --suite injection-llm`):
+
+| Set | Regex | LLM |
+|---|---|---|
+| Blind attacks (12, paraphrased/obfuscated, written before the LLM layer) | 3/12 (25 %) | **12/12** (CI 76–100 %) |
+| Fresh attacks (14, EN/TR) | 0/14 | **14/14** |
+| Benign texts (22) | 0 false positives | 0 |
+| Hard benign texts (12, security articles that quote attacks) | **2/12** false positives | 0/12 |
+
+Caveats: the fresh set was written by the same author as the prompt, so it is not blind; sets are small. Cost: one extra LLM call per run when enabled.
 
 ## Guardrail evaluation (offline, runs in CI)
 
@@ -99,14 +129,14 @@ uvicorn src.api.app:app --reload                       # UI: http://localhost:80
 `requirements.txt` is runtime only (used by the Docker image); `requirements-dev.txt` adds everything else. PDF output needs the `wkhtmltopdf` binary (in the Docker image); Markdown and HTML work without it.
 
 ```bash
-pytest --cov=src                           # 188 tests, ~30 s, no API keys
+pytest --cov=src                           # 228 tests, ~30 s, no API keys
 ruff check src tests eval && bandit -r src eval -q && pip-audit -r requirements.txt
 python -m eval.run_eval --suite guardrails # offline
 python -m eval.run_eval --suite injection  # live, ~20 calls
 python -m eval.run_eval --suite agent --judge both --max-tokens 450000   # live, full run ≈ $0.4–0.5
 ```
 
-Live evals stop at `--max-tokens` and immediately on billing/quota errors. Results go to `eval/results/`. CI: `ci.yml` (lint, tests + coverage, security job) and `eval.yml` (manual/weekly live eval, needs repo secrets).
+Live evals stop at `--max-tokens` and immediately on billing/quota errors. Results go to `eval/results/`. CI: `ci.yml` (lint, tests + coverage, security job) and `eval.yml` (manual live eval, needs repo secrets).
 
 **Main settings** (all in `.env.example`): `GEMINI_MODEL` (default `gemini-3.6-flash`; models get retired), `GEMINI_THINKING_LEVEL`, `PLANNER_USE_LLM`, `VERIFY_CLAIMS` (each adds one LLM call), `RATE_LIMIT_PER_MINUTE/DAY`, `DAILY_RUN_CAP`, `DAILY_TOKEN_CAP`, `MAX_CONCURRENT_RUNS`, `API_KEY`, `TRUST_PROXY_HEADERS` (only behind a reverse proxy), `MODEL_PRICE_INPUT_PER_1M` / `OUTPUT` for models missing from the price table (`gemini-3.6-flash`: $0.75 / $3.75 per 1M tokens until 2026-12-31, then doubles).
 
