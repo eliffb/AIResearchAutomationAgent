@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from src.api.limits import RequestGuard
+from src.api.samples import router as samples_router
 from src.core.html_utils import REPORT_CSP, render_report_html
 from src.core.config import get_settings
 from src.core.orchestrator import Orchestrator
@@ -461,6 +462,9 @@ async def view_report(filename: str, format: str = Query("json", pattern="^(html
 
     except Exception as e:
         raise _internal_error("Report rendering", e)
+
+
+app.include_router(samples_router)
 
 
 # =========================================

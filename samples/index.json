@@ -1,0 +1,10 @@
+[
+  {"id": "postgres-vs-mysql", "title": "PostgreSQL vs MySQL", "mode": "compare",
+   "item_a": "PostgreSQL", "item_b": "MySQL", "depth": "short", "file": "postgres-vs-mysql.md"},
+  {"id": "docker-vs-podman", "title": "Docker vs Podman", "mode": "compare",
+   "item_a": "Docker", "item_b": "Podman", "depth": "short", "file": "docker-vs-podman.md"},
+  {"id": "prompt-injection", "title": "Prompt injection attacks on LLM applications", "mode": "overview",
+   "topic": "Prompt injection attacks on LLM applications", "depth": "short", "file": "prompt-injection.md"},
+  {"id": "mcp", "title": "Model Context Protocol (MCP)", "mode": "overview",
+   "topic": "Model Context Protocol (MCP)", "depth": "short", "file": "mcp.md"}
+]
