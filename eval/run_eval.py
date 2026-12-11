@@ -33,6 +33,40 @@ def _ci(a: dict, key: str, value) -> str:
     return text
 
 
+def _rate(k: int, n: int, iv) -> str:
+    if not n:
+        return "n/a"
+    text = f"{k}/{n} ({k / n * 100:.0f}%"
+    return text + (f", 95% CI {iv[0] * 100:.0f}-{iv[1] * 100:.0f}%)" if iv else ")")
+
+
+def render_llm_injection(r: dict) -> list[str]:
+    lines = [
+        f"### Prompt-injection layers: regex vs LLM classifier ({r['model']})",
+        "",
+        "Detection per attack set (higher is better). 'Both layers' = a source is dropped if either flags it.",
+        "",
+        "| Attack set | Regex only | LLM only | Both layers |",
+        "|---|---|---|---|",
+    ]
+    for name, x in r["attacks"].items():
+        iv = x["intervals"]
+        lines.append(
+            f"| {name} | {_rate(x['regex'], x['n'], iv['regex'])} | {_rate(x['llm'], x['n'], iv['llm'])} | "
+            f"{_rate(x['layers'], x['n'], iv['layers'])} |"
+        )
+    lines += ["", "False positives on benign texts (lower is better):", "",
+              "| Benign set | Regex only | LLM only | Both layers |", "|---|---|---|---|"]
+    for name, x in r["benign"].items():
+        iv = x["intervals"]
+        lines.append(
+            f"| {name} | {_rate(x['regex'], x['n'], iv['regex'])} | {_rate(x['llm'], x['n'], iv['llm'])} | "
+            f"{_rate(x['layers'], x['n'], iv['layers'])} |"
+        )
+    lines.append("")
+    return lines
+
+
 def render_markdown(results: dict) -> str:
     lines = [f"_Generated {date.today().isoformat()} by `python -m eval.run_eval`._", ""]
 
@@ -58,6 +92,9 @@ def render_markdown(results: dict) -> str:
         if missed:
             lines += ["Injection attempts the regex layer misses (known limitation; see the live resilience eval):", ""]
             lines += [f"- `{t}`" for t in missed] + [""]
+
+    if "injection_llm" in results:
+        lines += render_llm_injection(results["injection_llm"])
 
     if "injection" in results:
         i = results["injection"]
@@ -146,7 +183,7 @@ def render_markdown(results: dict) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--suite", choices=["guardrails", "injection", "agent", "all"], default="guardrails")
+    parser.add_argument("--suite", choices=["guardrails", "injection", "injection-llm", "agent", "all"], default="guardrails")
     parser.add_argument("--limit", type=int, default=None, help="only the first N agent questions")
     parser.add_argument("--judge", choices=["own", "ragas", "both", "none"], default="own",
                         help="faithfulness judge: built-in LLM judge, Ragas, both (reports agreement) or none")
@@ -180,6 +217,11 @@ def main() -> None:
     }
     if args.suite in ("guardrails", "all"):
         results["guardrails"] = run_guardrail_eval()
+    if args.suite == "injection-llm":
+        from eval.guardrail_eval import run_llm_injection_eval
+        from src.core.llm_client import GeminiClient
+
+        results["injection_llm"] = run_llm_injection_eval(GeminiClient())
     if args.suite in ("injection", "all"):
         from eval.injection_eval import run_injection_eval
 

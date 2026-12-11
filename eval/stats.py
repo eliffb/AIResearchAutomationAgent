@@ -44,3 +44,17 @@ def sd_within(groups: Sequence[Sequence[float]]) -> Optional[float]:
     """Mean standard deviation across repeats of the same question (instability)."""
     sds = [statistics.stdev(g) for g in groups if len(g) >= 2]
     return statistics.fmean(sds) if sds else None
+
+
+def wilson_interval(successes: int, total: int, z: float = 1.96) -> Optional[tuple[float, float]]:
+    """95% Wilson score interval for a rate: honest for small samples, never outside 0-1.
+
+    With 12 attacks, "25%" is anywhere from about 9% to 53%: this is what to print next to it.
+    """
+    if total <= 0:
+        return None
+    p = successes / total
+    denom = 1 + z * z / total
+    centre = (p + z * z / (2 * total)) / denom
+    half = z * ((p * (1 - p) / total + z * z / (4 * total * total)) ** 0.5) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)

@@ -117,7 +117,7 @@ def build_graph(
     def guard_sources(state: AgentState) -> dict:
         # Defense in depth: tools already filter, this re-checks the final set.
         with span("guard_sources"):
-            cleaned, _ = guard_search_results(state["search_results"])
+            cleaned, _ = guard_search_results(state["search_results"], llm=llm)
             if not all(cleaned.values()):
                 return _fail("search", "No usable sources were found for the request")
             return {"search_results": cleaned}
