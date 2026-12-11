@@ -1,7 +1,7 @@
 name: Eval
 
 # Live evaluation calls Gemini + Tavily and spends API quota, so it only runs
-# on demand and weekly -- not on every push.
+# on demand only (needs the GEMINI_API_KEY and TAVILY_API_KEY repo secrets) -- not on push, not on a schedule.
 on:
   workflow_dispatch:
     inputs:
@@ -13,8 +13,6 @@ on:
         description: "Planner mode for A/B runs: llm or template (empty = default llm)"
         required: false
         default: ""
-  schedule:
-    - cron: "0 6 * * 1"
 
 jobs:
   eval:
