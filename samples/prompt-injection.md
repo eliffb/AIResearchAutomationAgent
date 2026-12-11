@@ -1,50 +1,46 @@
 # Overview Report: Prompt injection attacks on LLM applications
 
-**Generated:** 2026-11-23 01:48:28
+**Generated:** 2026-12-11 15:00:00
 
 ---
 
 ## Summary
 
-Prompt injection attacks, categorized as the highest-priority LLM risk (LLM01:2025) by OWASP, occur when crafted inputs manipulate a large language model into executing attacker commands rather than following developer instructions. These attacks manifest as either direct injections, where a user explicitly inputs malicious prompts to override system policies, or indirect injections, where malicious commands are embedded in external data sources like documents, emails, or web pages that the LLM retrieves and processes.
-
-The root cause of prompt injection is architectural: LLMs process system instructions, user inputs, retrieved context, and tool outputs as tokens within a single, flat context window. Because LLMs lack native privilege separation or data-instruction boundaries—unlike traditional SQL databases using parameterized queries—the model evaluates all tokens holistically and cannot reliably distinguish between trusted system commands and untrusted user data.
-
-To mitigate operational impacts and security risks such as zero-click data exfiltration, organizations must implement a defense-in-depth strategy. Recommended security controls include input validation and sanitization, evaluating RAG content with meta-guards, restricting component privileges, and treating model outputs as untrusted input. However, current defenses face limitations, as many solutions rely on simple pattern matching rather than context-aware recognition and can be bypassed by multimodal inputs or uninspected data streams.
+Prompt injection is a vulnerability in Large Language Model (LLM) applications where an attacker uses crafted instructions to manipulate an LLM's behavior in an unintended way. Attacks are categorized into direct injection, where an attacker directly inputs prompt instructions to bypass policies or reveal context, and indirect injection, where malicious instructions are hidden in external content (such as emails, documents, or websites) retrieved by the model. These attacks can extend beyond text to multimodal formats like images, audio, and video.
 
 ---
 
 ## Key Points
 
-- Prompt injection is OWASP's top LLM security risk (LLM01:2025) and is split into direct attacks via user input and indirect attacks embedded in retrieved external data. [1][4]
-- The vulnerability is structural, caused by LLMs processing all inputs, instructions, and retrieved data in a flat token stream without native privilege boundaries. [2][3]
-- Indirect injections pose significant operational risks, including zero-click data exfiltration from enterprise tools. [4]
-- Industry mitigation strategies rely on defense-in-depth, combining input sanitization, RAG meta-guards, privilege restriction, and output filtering. [1][2][5][6]
+- Direct prompt injection involves users directly inputting instructions to override developer rules, while indirect prompt injection plants instructions in external content retrieved by the LLM. [2][3]
+- Multimodal prompt injections hide instructions within images, audio, or video to bypass text-only filters, achieving high attack success rates. [1]
+- Architectural defenses like the Dual-LLM pattern separate a Privileged LLM (managing trusted flow/tools) from a Quarantined LLM (processing untrusted data without tool access). [1][4][5][6]
+- Defensive controls include input sanitization, semantic filters, delimiter-based isolation, tag/invisible character removal, and human-in-the-loop gating. [4][6]
 
 ---
 
 ## Pros
 
-- Deploying a layered defense-in-depth strategy limits the blast radius of compromised agents and enhances overall system resilience. [2][5]
-- Implementing evaluation processes or meta-guards on retrieved data can successfully flag or filter out injected instructions before they reach the LLM prompt. [2][6]
+- Architectural isolation models like the Dual-LLM (CaMeL) design isolate untrusted content to significantly reduce blast radius and prevent manipulated tool calls. [1][4][6]
+- Implementing quick-win defenses such as human-in-the-loop approvals and input filtering provides actionable protection within weeks. [4]
 
 ---
 
 ## Cons
 
-- Many existing countermeasures rely on pattern matching rather than context-aware threat detection, restricting their defensive scope. [5]
-- Security filters and supervisor agents can be bypassed by multimodal inputs like images or by attacks flowing through unsupervised background data fields. [3][5]
+- Input filtering and screening do not provide a full security boundary because LLMs do not enforce a strict separation between instructions and data. [6]
+- Attackers can easily evade basic input filters using alternative encodings (e.g., Base64), alternative languages, rephrasing, or invisible Unicode tag characters. [6]
 
 ---
 
 ## Sources
 
-1. [LLM01:2025 Prompt Injection : Risks & Mitigation | Indusface](https://www.indusface.com/learning/owasp-llm-prompt-injection)
-2. [Preventing Prompt Injection Attacks in Your LLM Application](https://www.pgedge.com/blog/preventing-prompt-injection-attacks-in-your-llm-application)
-3. [Indirect Prompt Injection: The LLM Supervisor Blind Spot](https://www.praetorian.com/blog/indirect-prompt-injection-llm)
-4. [OWASP LLM Top 10 (2025) | Pwned Labs](https://pwnedlabs.io/blog/owasp-llm-top-10)
-5. [Multimodal Prompt Injection Attacks: Risks and Defenses for Modern LLMs](https://arxiv.org/html/2509.05883v1)
-6. [Indirect Prompt Injection: Generative AI’s Greatest Security Flaw | Centre for Emerging Technology and Security](https://cetas.turing.ac.uk/publications/indirect-prompt-injection-generative-ais-greatest-security-flaw)
+1. [Multimodal prompt injection: attacks in images, audio, and video – Christian Schneider](https://christian-schneider.net/blog/multimodal-prompt-injection)
+2. [OWASP LLM Top 10 (2026) | Pwned Labs](https://pwnedlabs.io/blog/owasp-llm-top-10)
+3. [OWASP LLM Top 10 | Promptfoo](https://www.promptfoo.dev/docs/red-team/owasp-llm-top-10)
+4. [Five-Layer Prompt Injection Defense for Regulated Enterprises | MARFI Blog](https://marfi.ai/blog/prompt-injection-defense)
+5. [GitHub - tldrsec/prompt-injection-defenses: Every practical and proposed defense against prompt injection. · GitHub](https://github.com/tldrsec/prompt-injection-defenses)
+6. [LLM Prompt Injection Prevention - OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
 
 ---
 

@@ -1,48 +1,46 @@
 # Overview Report: Model Context Protocol (MCP)
 
-**Generated:** 2026-11-23 01:45:27
+**Generated:** 2026-12-11 15:00:15
 
 ---
 
 ## Summary
 
-The Model Context Protocol (MCP) is an open specification introduced by Anthropic in November 2024 that standardizes how AI applications connect to external data sources, tools, and prompts. Built on a modular Host/Client/Server architecture using JSON-RPC 2.0 messages, MCP enables dynamic context-sharing through transport channels such as local stdio and remote HTTP with Server-Sent Events (SSE). Server implementations expose standardized primitives—namely tools, resources, and pre-written prompts—to facilitate seamless tool calling, IDE integrations, and retrieval-augmented generation (RAG).
-
-Despite enhancing interoperability, standard MCP implementations face significant security and architectural challenges. Known vulnerabilities include command injection, server-side request forgery (SSRF), arbitrary file access, tool spoofing, and context leakage, alongside historical gaps like optional or absent authentication. Additionally, performance overhead from sequential processing and a complex learning curve introduce technical limitations, driving the deployment of security-focused alternatives like Merge MCP server and platform-level solutions such as Vertex AI.
+The Model Context Protocol (MCP) is an open, standardized communication protocol introduced by Anthropic in November 2024 to unify how AI-powered applications connect to external data sources, tools, and workflows. Acting like a universal connector for AI models, it replaces fragmented, custom integrations by allowing a single MCP server implementation to interoperate across any compatible host or application.
 
 ---
 
 ## Key Points
 
-- MCP was introduced by Anthropic in November 2024 as an open standard to define how AI applications interact with external data sources, tools, and prompts via JSON-RPC 2.0. [2]
-- The protocol's architecture separates roles into the Host Process (the user-facing AI application), MCP Clients (communication intermediaries managed by the host), and MCP Servers (which expose resources, tools, and templates). [2][5][6]
-- Communication occurs via standardized transport mechanisms: stdio for standard input/output with local executables, and HTTP with Server-Sent Events (SSE) for remote servers. [2][3][5]
-- Standard implementations introduce security challenges including command injection, SSRF, lack of message integrity controls, and frequent omission of optional authentication mechanisms. [1][3][4]
+- MCP uses a client-server architecture built on JSON-RPC 2.0, where hosts (such as AI applications or IDEs) manage clients to discover and consume tools, resources, and prompts exposed by servers. [2][3][4]
+- The protocol supports standard local transport via stdio for subprocess servers and Streamable HTTP for remote servers, with optional OAuth 2.1-based authorization flows. [3][4]
+- Its foundational capabilities are structured around three primitives: read-only Resources, executable Tools, and reusable Prompt templates. [3][6]
+- The trust model relies on host applications obtaining explicit user consent before exposing user data to servers or invoking tools with side effects. [4][6]
 
 ---
 
 ## Pros
 
-- Provides a standardized open specification with reference Python and TypeScript SDKs, enabling compliant AI applications to easily call tools, execute functions, and read external databases. [2][5]
-- Improves interoperability, modularity, and scalability by allowing a single Host environment to connect to multiple MCP servers concurrently. [5][6]
+- Standardizes and decouples context serialization and tool discovery, significantly reducing maintenance overhead compared to custom proprietary API wrappers. [1][4][6]
+- Open-sourced under an MIT license, facilitating broad interoperability and avoiding vendor lock-in across multimodal and multi-agent platforms. [1][6]
 
 ---
 
 ## Cons
 
-- Exposes serious security vulnerabilities, including command injection in 43% of tested implementations, SSRF, arbitrary file access, tool spoofing, and context leakage. [1][3][6]
-- Presents operational and performance drawbacks, such as Python execution overhead, sequential processing bottlenecks, high learning curves, and missing protocol-level message signing. [1][3]
+- Tool execution involves running arbitrary code on the server, which has led to real-world vulnerabilities like data exfiltration when unverified servers or tools are invoked. [5]
+- Lacks a standardized audit logging requirement for security-critical actions such as tool invocations and resource access, complicating post-incident investigations. [5]
 
 ---
 
 ## Sources
 
-1. [6 Model Context Protocol alternatives to consider in 2026](https://www.merge.dev/blog/model-context-protocol-alternatives)
-2. [Model Context Protocol (MCP): Architecture & Use Cases](https://data443.com/blog/model-context-protocol-mcp-architecture-use-cases)
-3. [Security risks in the Model Context Protocol: What you need to know](https://obot.ai/blog/security-risks-in-the-model-context-protocol-what-you-need-to-know)
-4. [Securing the Model Context Protocol (MCP): Risks, Controls, and Governance](https://arxiv.org/html/2511.20920v1)
-5. [Anthropic’s Model Context Protocol (MCP): A Deep Dive for Developers | by Amanatullah | Medium](https://medium.com/@amanatulla1606/anthropics-model-context-protocol-mcp-a-deep-dive-for-developers-1d3db39c9fdc)
-6. [What is Model Context Protocol (MCP) security? Risks, , and best practices](https://www.fortinet.com/resources/cyberglossary/mcp-security)
+1. [SonarQube Model Context Protocol | Sonar](https://www.sonarsource.com/jp/resources/library/model-context-protocol)
+2. [What is the Model Context Protocol (MCP)? | MCP Academy](https://www.mcp.academy/concepts/what-is-mcp)
+3. [What is the Model Context Protocol (MCP)? | Onyx Glossary](https://www.onyx.security/glossary/model-context-protocol)
+4. [Model Context Protocol (MCP): architecture and security](https://theaiengineering.com/articles/what-is-model-context-protocol)
+5. [Rafter - MCP's Security Gap: Why Model Context Protocol Needs a Layer Above](https://rafter.so/blog/mcp-security-weaknesses)
+6. [The Model Context Protocol: Anthropic Open Universal Spec](https://www.usefulainews.com/model-context-protocol-mcp-guide)
 
 ---
 
