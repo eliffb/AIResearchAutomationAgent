@@ -2,7 +2,7 @@
 # Caddy reaches the container by name over the external network portfolio-edge.
 services:
   research:
-    build: ../repo
+    build: ./repo
     image: research-agent:demo
     container_name: research-api
     env_file: .env
