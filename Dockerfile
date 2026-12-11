@@ -1,4 +1,5 @@
-FROM python:3.11-slim
+# bookworm, not the moving "slim" tag: Debian 13 (trixie) no longer ships wkhtmltopdf.
+FROM python:3.11-slim-bookworm
 
 WORKDIR /app
 
