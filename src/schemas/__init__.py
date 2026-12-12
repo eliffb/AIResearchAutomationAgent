@@ -7,6 +7,7 @@ from src.schemas.analysis import (
     OverviewAnalysis,
     Source,
     ValidationReport,
+    check_quotes,
     enforce_citations,
     filter_claims,
     iter_claims,
@@ -24,6 +25,7 @@ __all__ = [
     "OverviewAnalysis",
     "Source",
     "ValidationReport",
+    "check_quotes",
     "enforce_citations",
     "render_claim",
 ]

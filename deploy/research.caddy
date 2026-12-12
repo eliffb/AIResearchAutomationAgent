@@ -1,0 +1,8 @@
+research.elifbarlik.dev {
+	encode gzip
+	# Request bodies of the research API are tiny (topic <= 200 chars).
+	request_body {
+		max_size 4KB
+	}
+	reverse_proxy research-api:8000
+}

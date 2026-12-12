@@ -1,0 +1,27 @@
+# Public demo behind the shared Caddy (see deploy/README.md). No published ports:
+# Caddy reaches the container by name over the external network portfolio-edge.
+services:
+  research:
+    build: ./repo
+    image: research-agent:demo
+    container_name: research-api
+    env_file: .env
+    restart: unless-stopped
+    networks: [portfolio-edge]
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 200
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - reports:/app/reports
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  reports:
+
+networks:
+  portfolio-edge:
+    external: true

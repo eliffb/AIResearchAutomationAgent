@@ -75,6 +75,12 @@
   }
   ol.steps{margin:0 0 18px; padding-left:20px; color:var(--muted); font-size:14px}
   ol.steps li{margin-bottom:4px}
+  .samples{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+  .samples button{
+    font:inherit; font-size:13px; cursor:pointer; border-radius:999px; padding:6px 14px;
+    border:1px solid var(--line); background:var(--panel-2); color:var(--text);
+  }
+  .samples button:hover{border-color:var(--accent); color:var(--accent)}
   .actions{display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px}
   .actions a{
     display:inline-block; text-decoration:none; font-size:13px; font-weight:600;
@@ -100,6 +106,12 @@
 </header>
 
 <main>
+  <div class="card hidden" id="samplesCard">
+    <h2 class="section">Hazır örnekler</h2>
+    <div class="hint">Anında açılır, arama ve LLM çağrısı yapmaz. Aşağıdaki formla kendi sorunu da çalıştırabilirsin (günlük sınırlı).</div>
+    <div class="samples" id="samplesList"></div>
+  </div>
+
   <div class="card">
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" data-mode="overview" aria-selected="true">Genel Bakış</button>
@@ -186,8 +198,32 @@
     stepsList: document.getElementById("stepsList"),
     actions: document.getElementById("resultActions"),
     frame: document.getElementById("reportFrame"),
-    apiStatus: document.getElementById("apiStatus")
+    apiStatus: document.getElementById("apiStatus"),
+    samplesCard: document.getElementById("samplesCard"),
+    samplesList: document.getElementById("samplesList")
   };
+
+  // ---- Hazır örnekler -----------------------------------------------------
+  fetch(API_BASE + "/samples")
+    .then(function (r) { return r.ok ? r.json() : []; })
+    .then(function (list) {
+      if (!Array.isArray(list) || list.length === 0) { return; }
+      list.forEach(function (item) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = item.title;
+        b.addEventListener("click", function () {
+          hideError();
+          fetch(API_BASE + "/samples/" + encodeURIComponent(item.id))
+            .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+            .then(render)
+            .catch(function () { showError("Örnek yüklenemedi."); });
+        });
+        els.samplesList.appendChild(b);
+      });
+      els.samplesCard.classList.remove("hidden");
+    })
+    .catch(function () {});
 
   // ---- Health check -------------------------------------------------------
   fetch(API_BASE + "/health")
@@ -274,7 +310,9 @@
           .catch(function () { return { detail: "Sunucudan geçersiz yanıt (HTTP " + res.status + ")" }; })
           .then(function (data) {
             if (!res.ok) {
-              throw new Error(data.detail || ("İstek başarısız (HTTP " + res.status + ")"));
+              var msg = data.detail || ("İstek başarısız (HTTP " + res.status + ")");
+              if (res.status === 429) { msg += " Bu arada yukarıdaki hazır örneklere göz atabilirsin."; }
+              throw new Error(msg);
             }
             return data;
           });
@@ -299,6 +337,7 @@
   function render(result) {
     // Meta chips
     var chips = [];
+    if (result.sample) { chips.push("hazır örnek"); }
     if (result.status) { chips.push("durum: " + result.status); }
     if (result.mode)   { chips.push("mod: " + result.mode); }
     if (result.depth)  { chips.push("derinlik: " + result.depth); }
