@@ -1,5 +1,5 @@
 """
-Base agent class and result types for the multi-agent system.
+Base agent class and result types for the pipeline stages.
 
 This module defines the abstract base class that all agents in the system
 will inherit from, as well as common data structures for agent results.
@@ -38,7 +38,7 @@ class AgentResult:
 
 class Agent(ABC):
     """
-    Abstract base class for all agents in the multi-agent system.
+    Abstract base class for all pipeline stages.
 
     All concrete agent implementations must inherit from this class
     and implement the required abstract methods. This ensures a consistent
