@@ -20,7 +20,7 @@ def bootstrap_ci(
     """
     if len(values) < MIN_QUESTIONS:
         return None
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # nosec B311 - seeded bootstrap sampling, not security
     n = len(values)
     means = sorted(statistics.fmean(rng.choices(values, k=n)) for _ in range(n_boot))
     low = means[int((alpha / 2) * n_boot)]
