@@ -2,7 +2,7 @@
 FastAPI application for the AI Research Automation Agent.
 
 This module provides REST API endpoints for interacting with
-the multi-agent research system.
+the research agent.
 """
 
 import os
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="AI Research Automation Agent",
-    description="Multi-agent system for automated research and analysis",
+    description="Research agent that plans, searches and cites its sources",
     version="1.0.0"
 )
 app.add_middleware(
